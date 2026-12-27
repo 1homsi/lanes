@@ -14,9 +14,10 @@ import (
 	"github.com/1homsi/lanes/internal/parallel"
 )
 
-// Branch is a branch of the repository at a remote URL.
+// Branch is a local branch and the commit it's on, in a clone of the repository
+// at a remote URL.
 type Branch struct {
-	Remote, Name string
+	Remote, Name, Commit string
 }
 
 // Answer is what GitHub said about one branch.
@@ -25,7 +26,7 @@ type Answer struct {
 	Err          error
 }
 
-const perRequest = 100
+const perRequest = 25
 
 var (
 	repoURL      = regexp.MustCompile(`github[^:/]*[:/]+([^/]+)/([^/]+?)(\.git)?/?$`)
@@ -68,13 +69,18 @@ func PullRequests(branches []Branch) map[Branch]Answer {
 	return answers
 }
 
+// query asks for pull requests by branch name and by commit. The commit finds
+// those pushed under a different name than the local branch; the name finds
+// those that have moved on since.
 func query(batch []Branch) string {
 	var q strings.Builder
 	q.WriteString("{")
 	for i, b := range batch {
 		m := repoURL.FindStringSubmatch(b.Remote)
-		fmt.Fprintf(&q, " b%d: repository(owner: %s, name: %s) { pullRequests(headRefName: %s, first: 20, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number state headRefOid } } }",
-			i, quote(m[1]), quote(m[2]), quote(b.Name))
+		fmt.Fprintf(&q, " b%d: repository(owner: %s, name: %s) {"+
+			" pullRequests(headRefName: %s, first: 20, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number state headRefOid } }"+
+			" object(oid: %s) { ... on Commit { associatedPullRequests(first: 20) { nodes { number state headRefOid } } } } }",
+			i, quote(m[1]), quote(m[2]), quote(b.Name), quote(b.Commit))
 	}
 	q.WriteString(" }")
 	return q.String()
@@ -93,14 +99,18 @@ func parse(out string, failed error, n int) []Answer {
 		failed = errNoAnswer
 	}
 	answers := make([]Answer, n)
+	type list struct {
+		Nodes []struct {
+			Number     int
+			State      domain.PullRequestState
+			HeadRefOid string
+		}
+	}
 	var reply struct {
 		Data map[string]*struct {
-			PullRequests *struct {
-				Nodes []struct {
-					Number     int
-					State      domain.PullRequestState
-					HeadRefOid string
-				}
+			PullRequests *list
+			Object       struct { // null when GitHub doesn't have the commit
+				AssociatedPullRequests list
 			}
 		}
 	}
@@ -113,7 +123,12 @@ func parse(out string, failed error, n int) []Answer {
 			answers[i].Err = failed
 			continue
 		}
-		for _, pr := range repo.PullRequests.Nodes {
+		seen := map[int]bool{}
+		for _, pr := range append(repo.PullRequests.Nodes, repo.Object.AssociatedPullRequests.Nodes...) {
+			if seen[pr.Number] {
+				continue
+			}
+			seen[pr.Number] = true
 			answers[i].PullRequests = append(answers[i].PullRequests,
 				domain.PullRequest{Number: pr.Number, State: pr.State, Head: pr.HeadRefOid})
 		}

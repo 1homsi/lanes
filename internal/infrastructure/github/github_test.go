@@ -9,8 +9,8 @@ import (
 )
 
 func TestQueryQuotesNames(t *testing.T) {
-	q := query([]Branch{{"git@github.com:o/r.git", `a"b\c`}, {"https://github.com/o/r2", "x"}})
-	for _, want := range []string{`b0: repository(owner: "o", name: "r")`, `headRefName: "a\"b\\c"`, `b1: repository(owner: "o", name: "r2")`} {
+	q := query([]Branch{{"git@github.com:o/r.git", `a"b\c`, "abc"}, {"https://github.com/o/r2", "x", "def"}})
+	for _, want := range []string{`b0: repository(owner: "o", name: "r")`, `headRefName: "a\"b\\c"`, `b1: repository(owner: "o", name: "r2")`, `object(oid: "abc")`} {
 		if !strings.Contains(q, want) {
 			t.Errorf("missing %s in %s", want, q)
 		}
@@ -38,8 +38,22 @@ func TestParse(t *testing.T) {
 }
 
 func TestOtherHostsAreNotAsked(t *testing.T) {
-	b := Branch{"git@codeberg.org:o/r.git", "x"}
+	b := Branch{"git@codeberg.org:o/r.git", "x", "abc"}
 	if PullRequests([]Branch{b})[b].Err != errNotGitHub {
 		t.Error("asked GitHub about another host")
+	}
+}
+
+func TestParseFindsPullRequestsByCommit(t *testing.T) {
+	const pr = `{"number":6,"state":"MERGED","headRefOid":"abc"}`
+	for name, out := range map[string]string{
+		"pushed under another name": `{"data":{"b0":{"pullRequests":{"nodes":[]},"object":{"associatedPullRequests":{"nodes":[` + pr + `]}}}}}`,
+		"found both ways":           `{"data":{"b0":{"pullRequests":{"nodes":[` + pr + `]},"object":{"associatedPullRequests":{"nodes":[` + pr + `]}}}}}`,
+		"commit never pushed":       `{"data":{"b0":{"pullRequests":{"nodes":[` + pr + `]},"object":null}}}`,
+	} {
+		got := parse(out, nil, 1)[0]
+		if got.Err != nil || len(got.PullRequests) != 1 || got.PullRequests[0].Number != 6 {
+			t.Errorf("%s: %+v", name, got)
+		}
 	}
 }

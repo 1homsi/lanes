@@ -39,7 +39,7 @@ func (t Worktrees) Evidence(lanes []domain.Lane) []domain.Evidence {
 	var ask []github.Branch
 	for _, l := range lanes {
 		if l.Worktree.Branch != "" && !l.Worktree.Locked && exists(l.Worktree.Path) {
-			ask = append(ask, github.Branch{Remote: remotes[l.Repo.Main], Name: l.Worktree.Branch})
+			ask = append(ask, github.Branch{Remote: remotes[l.Repo.Main], Name: l.Worktree.Branch, Commit: l.Worktree.Head})
 		}
 	}
 	answers := make(chan map[github.Branch]github.Answer, 1)
@@ -49,7 +49,7 @@ func (t Worktrees) Evidence(lanes []domain.Lane) []domain.Evidence {
 	all := make([]domain.Evidence, len(lanes))
 	for i, l := range lanes {
 		all[i] = &evidence{repo: l.Repo, tree: l.Worktree, prs: func() ([]domain.PullRequest, error) {
-			a, ok := wait()[github.Branch{Remote: remotes[l.Repo.Main], Name: l.Worktree.Branch}]
+			a, ok := wait()[github.Branch{Remote: remotes[l.Repo.Main], Name: l.Worktree.Branch, Commit: l.Worktree.Head}]
 			if !ok {
 				return nil, errors.New("not looked up")
 			}
