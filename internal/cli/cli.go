@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 
 	"github.com/1homsi/lanes/internal/app"
@@ -19,6 +20,7 @@ const usage = `lanes: one place for every worktree
   lanes [repo]                 show worktrees and what state they're in
   lanes new [repo] <name>      make one in ~/lanes/<repo>/<name> and print its path
   lanes clean [repo]           remove the finished ones, after asking
+  lanes version                print the version
 
 list and clean cover the repo or folder you're in. Name a repo to pick another,
 or use --all for every repo.
@@ -31,6 +33,17 @@ Options
 clean never touches uncommitted changes, unpushed commits, open pull requests or
 ignored files it doesn't recognise, and it always keeps the branch.
 `
+
+// version is filled in by the release build.
+var version = "dev"
+
+// currentVersion falls back to what `go install` records.
+func currentVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok && version == "dev" && strings.HasPrefix(info.Main.Version, "v") {
+		return info.Main.Version
+	}
+	return version
+}
 
 type options struct {
 	size, json, all, yes, dryRun bool
@@ -47,6 +60,9 @@ func Run(args []string, build func() (*app.Service, error)) error {
 			cmd, args = args[0], args[1:]
 		case "help", "-h", "--help":
 			fmt.Print(usage)
+			return nil
+		case "version", "--version":
+			fmt.Println("lanes", currentVersion())
 			return nil
 		}
 	}

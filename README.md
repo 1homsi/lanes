@@ -33,15 +33,23 @@ before it's removed, git is never forced, and the branch always stays.
 
 It doesn't look for separate clones, containers or databases.
 
-## Setup
+## Install
 
-Needs Go, git and `lsof`. `gh` is optional, but without it squash-merged work is
+For macOS and Linux:
+
+```
+go install github.com/1homsi/lanes/cmd/lanes@latest
+```
+
+Or download a build from [Releases](https://github.com/1homsi/lanes/releases) and
+put `lanes` somewhere on your `PATH`. The builds aren't signed by Apple, so if
+you download one with a browser on a Mac, run
+`xattr -d com.apple.quarantine lanes` first.
+
+It needs git and `lsof`. `gh` is optional, but without it squash-merged work is
 kept, because it can't be proven merged.
 
-```
-make install    # builds and copies it to ~/.local/bin
-make test
-```
+## Settings
 
 `~/.config/lanes/config.json`, where every field is optional:
 
@@ -83,3 +91,13 @@ Add this to `CLAUDE.md` or `AGENTS.md`:
 - Run `lanes --all` to see every worktree and its state.
 - Only run `lanes clean` when the user asks for a cleanup. Never delete a worktree folder by hand.
 ```
+
+## Development
+
+`make test` runs the tests and `make install` puts your build in `~/.local/bin`.
+To release, run the **Release** workflow from the Actions tab. It tests, tags and
+publishes; leave the version empty to bump the minor one.
+
+## License
+
+MIT
