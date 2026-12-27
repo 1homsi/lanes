@@ -14,16 +14,22 @@ import (
 
 // evidence implements domain.Evidence. It only reads.
 type evidence struct {
-	repo domain.Repo
-	tree domain.Worktree
-	prs  func() ([]domain.PullRequest, error)
-	dir  string
+	repo    domain.Repo
+	tree    domain.Worktree
+	prs     func() ([]domain.PullRequest, error)
+	base    string
+	baseSet bool
+	dir     string
 }
 
 // gitDir is where git keeps this worktree's own HEAD, index and history.
 func (e *evidence) gitDir() (string, error) {
 	if e.dir != "" {
 		return e.dir, nil
+	}
+	if dir, ok := readGitDirFile(filepath.Join(e.tree.Path, ".git"), e.tree.Path); ok {
+		e.dir = dir
+		return dir, nil
 	}
 	dir, err := line(e.tree.Path, "rev-parse", "--absolute-git-dir")
 	if err == nil {
@@ -59,13 +65,13 @@ func (e *evidence) ChangedFiles() ([]string, error) {
 	return changed, err
 }
 
-func (e *evidence) IgnoredFiles() ([]domain.IgnoredFile, error) {
+func (e *evidence) IgnoredFiles() ([]string, error) {
 	_, paths, err := e.status("--ignored=traditional")
-	ignored := make([]domain.IgnoredFile, len(paths))
-	for i, p := range paths {
-		ignored[i] = domain.IgnoredFile{Path: p, Worthless: e.worthless(p)}
-	}
-	return ignored, err
+	return paths, err
+}
+
+func (e *evidence) WorthlessIgnored(path string) bool {
+	return e.worthless(path)
 }
 
 func (e *evidence) status(mode string) (changed, ignored []string, err error) {
@@ -103,8 +109,13 @@ func (e *evidence) worthless(path string) bool {
 	case info.IsDir():
 		return !hasFiles(full)
 	case info.Mode().IsRegular() && info.Size() <= 1<<20:
+		mainPath := filepath.Join(e.repo.Main, path)
+		mainInfo, err := os.Stat(mainPath)
+		if err != nil || !mainInfo.Mode().IsRegular() || mainInfo.Size() != info.Size() {
+			return false
+		}
 		mine, err1 := os.ReadFile(full)
-		theirs, err2 := os.ReadFile(filepath.Join(e.repo.Main, path))
+		theirs, err2 := os.ReadFile(mainPath)
 		return err1 == nil && err2 == nil && bytes.Equal(mine, theirs)
 	}
 	return false
@@ -166,7 +177,10 @@ func (e *evidence) LastUsed() (time.Time, error) {
 }
 
 func (e *evidence) InDefaultBranch() (bool, error) {
-	base := defaultBranch(e.tree.Path)
+	base := e.base
+	if !e.baseSet {
+		base = defaultBranch(e.tree.Path)
+	}
 	if base == "" {
 		return false, nil
 	}
@@ -174,18 +188,39 @@ func (e *evidence) InDefaultBranch() (bool, error) {
 }
 
 func (e *evidence) CommittedHere() (bool, error) {
+	if dir, err := e.gitDir(); err == nil {
+		if data, err := os.ReadFile(filepath.Join(dir, "logs", "HEAD")); err == nil {
+			for entry := range strings.SplitSeq(string(data), "\n") {
+				_, msg, ok := strings.Cut(entry, "\t")
+				if !ok {
+					continue
+				}
+				if hasCommitVerb(msg) {
+					return true, nil
+				}
+			}
+			return false, nil
+		}
+	}
 	out, err := run(e.tree.Path, "log", "-g", "--format=%gs", "HEAD")
 	if err != nil {
 		return false, err
 	}
 	for entry := range strings.SplitSeq(out, "\n") {
-		for _, verb := range []string{"commit", "cherry-pick", "am:", "revert"} {
-			if strings.HasPrefix(entry, verb) {
-				return true, nil
-			}
+		if hasCommitVerb(entry) {
+			return true, nil
 		}
 	}
 	return false, nil
+}
+
+func hasCommitVerb(entry string) bool {
+	for _, verb := range []string{"commit", "cherry-pick", "am:", "revert"} {
+		if strings.HasPrefix(entry, verb) {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *evidence) UnpushedCommits() (int, error) {

@@ -9,13 +9,15 @@ var alwaysDisposable = []string{
 	".ruff_cache", ".mypy_cache", ".venv", "test-results", ".DS_Store",
 }
 
-// keepsakes returns the ignored paths a person might miss.
-func (r Rules) keepsakes(files []IgnoredFile) []string {
+// keepsakes returns the ignored paths a person might miss. Disposable paths
+// are filtered before calling worthless so build folders aren't inspected.
+func (r Rules) keepsakes(paths []string, worthless func(string) bool) []string {
 	var keep []string
-	for _, f := range files {
-		if !f.Worthless && !r.disposable(f.Path) {
-			keep = append(keep, f.Path)
+	for _, p := range paths {
+		if r.disposable(p) || worthless(p) {
+			continue
 		}
+		keep = append(keep, p)
 	}
 	return keep
 }

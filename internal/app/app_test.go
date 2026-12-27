@@ -118,7 +118,7 @@ func write(t *testing.T, path, text string) {
 
 func (w *world) lane(name string) string {
 	w.t.Helper()
-	made, err := w.s.Create("app", name, "", "/")
+	made, err := w.s.Create("app", name, "", "/", false)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -416,14 +416,14 @@ func TestCreate(t *testing.T) {
 		t.Fatal(b)
 	}
 	for _, bad := range []string{"old", "../../escape", "-x", ""} {
-		if _, err := w.s.Create("app", bad, "", "/"); err == nil {
+		if _, err := w.s.Create("app", bad, "", "/", false); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
 	}
-	if _, err := w.s.Create("", "here", "", filepath.Join(w.s.Root, "app", "old")); err != nil {
+	if _, err := w.s.Create("", "here", "", filepath.Join(w.s.Root, "app", "old"), false); err != nil {
 		t.Errorf("from inside a lane: %v", err)
 	}
-	if _, err := w.s.Create("", "nowhere", "", "/"); err == nil {
+	if _, err := w.s.Create("", "nowhere", "", "/", false); err == nil {
 		t.Error("made a lane without a repo")
 	}
 }
@@ -453,7 +453,7 @@ func TestCreateWhileOthersFetch(t *testing.T) {
 				_, _ = system.Run(time.Minute, w.main, "git", "fetch", "-q", "origin")
 			})
 			wg.Go(func() {
-				made, err := w.s.Create("app", fmt.Sprintf("r%d-%d", round, i), "", "/")
+				made, err := w.s.Create("app", fmt.Sprintf("r%d-%d", round, i), "", "/", false)
 				if err != nil {
 					t.Errorf("round %d: %v", round, err)
 					return
@@ -482,7 +482,7 @@ func TestCreateFetchesOnlyTheDefaultBranch(t *testing.T) {
 func TestCreateSaysWhyFetchingFailed(t *testing.T) {
 	w := newWorld(t)
 	w.git(w.main, "remote", "set-url", "origin", "/no/such/remote")
-	made, err := w.s.Create("app", "x", "", "/")
+	made, err := w.s.Create("app", "x", "", "/", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -498,11 +498,42 @@ func TestCreateRetriesALostRace(t *testing.T) {
 	lock := filepath.Join(w.main, ".git", "refs", "remotes", "origin", "main.lock")
 	write(t, lock, "")
 	time.AfterFunc(600*time.Millisecond, func() { os.Remove(lock) })
-	made, err := w.s.Create("app", "x", "", "/")
+	made, err := w.s.Create("app", "x", "", "/", false)
 	if err != nil || made.Start != "origin/main" {
 		t.Fatalf("%+v, %v", made, err)
 	}
 	if w.git(made.Path, "rev-parse", "HEAD") != head {
 		t.Fatal("not on the newest commit")
+	}
+}
+
+func TestCreateNoFetchSkipsRemote(t *testing.T) {
+	w := newWorld(t)
+	before := w.git(w.main, "rev-parse", "origin/main")
+	w.upstream(0)
+	made, err := w.s.Create("app", "offline", "", "/", true)
+	if err != nil || made.Start != "origin/main" {
+		t.Fatalf("%+v, %v", made, err)
+	}
+	if got := w.git(made.Path, "rev-parse", "HEAD"); got != before {
+		t.Fatalf("got %s, want pre-fetch commit %s", got, before)
+	}
+}
+
+func TestCleanMultipleLanesInSameRepo(t *testing.T) {
+	w := newWorld(t)
+	p1 := w.lane("one")
+	p2 := w.lane("two")
+	w.commit(p1)
+	w.merge(p1)
+	l1 := w.want(p1, domain.Finished, true)
+	l2 := w.want(p2, domain.Empty, true)
+	for i, err := range w.s.Clean([]domain.Lane{l1, l2}) {
+		if err != nil {
+			t.Fatalf("lane %d: %v", i, err)
+		}
+	}
+	if exists(p1) || exists(p2) {
+		t.Fatal("folders still there")
 	}
 }

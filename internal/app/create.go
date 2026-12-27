@@ -16,13 +16,13 @@ type Created struct {
 
 // Create makes <root>/<repo>/<name> on a branch called name. The repo is a path
 // or a name; empty means the one that here is in.
-func (s *Service) Create(repo, name, from, here string) (Created, error) {
+func (s *Service) Create(repo, name, from, here string, noFetch bool) (Created, error) {
 	r, err := s.pick(repo, here)
 	if err != nil {
 		return Created{}, err
 	}
 	path := filepath.Join(s.Root, r.Name, strings.ReplaceAll(name, "/", "-"))
-	start, err := s.Worktrees.Add(r, path, name, from)
+	start, err := s.Worktrees.Add(r, path, name, from, noFetch)
 	return Created{Repo: r.Name, Path: path, Start: start}, err
 }
 
@@ -37,8 +37,7 @@ func (s *Service) pick(repo, here string) (domain.Repo, error) {
 	if strings.ContainsRune(repo, '/') || repo == "." {
 		return s.Repos.At(repo)
 	}
-	all, _ := s.Repos.All()
-	found := named(all, repo)
+	found := s.Repos.Named(repo)
 	switch len(found) {
 	case 0:
 		return domain.Repo{}, fmt.Errorf("no repo called %q", repo)

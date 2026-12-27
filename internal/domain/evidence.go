@@ -11,7 +11,11 @@ type Evidence interface {
 	// ChangedFiles includes untracked files.
 	ChangedFiles() ([]string, error)
 	// IgnoredFiles is slow in big worktrees, so it's asked last.
-	IgnoredFiles() ([]IgnoredFile, error)
+	IgnoredFiles() ([]string, error)
+	// WorthlessIgnored reports whether an ignored path can be lost without
+	// losing anything: a symlink, an empty folder, or an exact copy of the
+	// main worktree's file.
+	WorthlessIgnored(path string) bool
 	// HiddenFile names a file whose edits git was told not to report, or "".
 	HiddenFile() (string, error)
 	HasSubmodules() (bool, error)
@@ -49,11 +53,3 @@ const (
 	Merged PullRequestState = "MERGED"
 	Closed PullRequestState = "CLOSED"
 )
-
-// IgnoredFile is a file or folder that git ignores.
-type IgnoredFile struct {
-	Path string
-	// Worthless means nothing is lost with it: a link, an empty folder, or an
-	// exact copy of the main worktree's file.
-	Worthless bool
-}

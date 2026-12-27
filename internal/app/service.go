@@ -13,6 +13,11 @@ type Repos interface {
 	// All searches the scan folders. Orphans are worktree folders whose
 	// repository no longer knows about them.
 	All() (repos []domain.Repo, orphans []string)
+	// Named finds repositories whose name matches name without inspecting
+	// unrelated repositories.
+	Named(name string) []domain.Repo
+	// Under finds the repository that dir belongs to, or repositories under dir.
+	Under(dir string) (repos []domain.Repo, orphans []string)
 	// At returns the repository that a folder belongs to.
 	At(dir string) (domain.Repo, error)
 }
@@ -23,8 +28,9 @@ type Worktrees interface {
 	// slow lookups be shared.
 	Evidence([]domain.Lane) []domain.Evidence
 	// Add makes a worktree and says what it started from. It refuses to touch
-	// a path that exists. An empty from means the default branch.
-	Add(repo domain.Repo, path, branch, from string) (start string, err error)
+	// a path that exists. An empty from means the default branch. When noFetch
+	// is true, Add skips fetching from origin.
+	Add(repo domain.Repo, path, branch, from string, noFetch bool) (start string, err error)
 	// Remove deletes a worktree without forcing, and leaves its branch.
 	Remove(domain.Repo, domain.Worktree) error
 }

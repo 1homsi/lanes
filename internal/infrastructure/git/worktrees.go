@@ -27,14 +27,20 @@ type Worktrees struct {
 // GitHub answers while git is being asked everything else.
 func (t Worktrees) Evidence(lanes []domain.Lane) []domain.Evidence {
 	remotes := map[string]string{} // by main worktree
+	bases := map[string]string{}   // default branch ref by main worktree
 	for _, l := range lanes {
 		remotes[l.Repo.Main] = ""
 	}
 	mains := slices.Collect(maps.Keys(remotes))
 	urls := make([]string, len(mains))
-	parallel.Do(len(mains), 8, func(i int) { urls[i], _ = line(mains[i], "remote", "get-url", "origin") })
+	defaultRefs := make([]string, len(mains))
+	parallel.Do(len(mains), 8, func(i int) {
+		urls[i], _ = line(mains[i], "remote", "get-url", "origin")
+		defaultRefs[i] = defaultBranch(mains[i])
+	})
 	for i, m := range mains {
 		remotes[m] = urls[i]
+		bases[m] = defaultRefs[i]
 	}
 	var ask []github.Branch
 	for _, l := range lanes {
@@ -48,7 +54,7 @@ func (t Worktrees) Evidence(lanes []domain.Lane) []domain.Evidence {
 
 	all := make([]domain.Evidence, len(lanes))
 	for i, l := range lanes {
-		all[i] = &evidence{repo: l.Repo, tree: l.Worktree, prs: func() ([]domain.PullRequest, error) {
+		all[i] = &evidence{repo: l.Repo, tree: l.Worktree, base: bases[l.Repo.Main], baseSet: true, prs: func() ([]domain.PullRequest, error) {
 			a, ok := wait()[github.Branch{Remote: remotes[l.Repo.Main], Name: l.Worktree.Branch, Commit: l.Worktree.Head}]
 			if !ok {
 				return nil, errors.New("not looked up")
@@ -59,9 +65,9 @@ func (t Worktrees) Evidence(lanes []domain.Lane) []domain.Evidence {
 	return all
 }
 
-// Add reuses the branch if it exists. Otherwise it fetches and starts a new one
-// from the remote's default branch.
-func (Worktrees) Add(r domain.Repo, path, branch, from string) (string, error) {
+// Add reuses the branch if it exists. Otherwise it fetches (unless noFetch is
+// true) and starts a new one from the remote's default branch.
+func (Worktrees) Add(r domain.Repo, path, branch, from string, noFetch bool) (string, error) {
 	if _, err := run(r.Main, "check-ref-format", "--branch", branch); err != nil {
 		return "", fmt.Errorf("%q can't be used as a branch name", branch)
 	}
@@ -80,12 +86,17 @@ func (Worktrees) Add(r domain.Repo, path, branch, from string) (string, error) {
 	}
 	stale := ""
 	if from == "" {
-		if _, err := run(r.Main, "remote", "get-url", "origin"); err == nil {
-			if err := fetchDefault(r.Main); err != nil {
-				stale = fmt.Sprintf(" (may be out of date, fetching failed: %s)", reason(err))
+		base := defaultBranch(r.Main)
+		if !noFetch {
+			if _, err := run(r.Main, "remote", "get-url", "origin"); err == nil {
+				if err := fetchDefault(r.Main, base); err != nil {
+					stale = fmt.Sprintf(" (may be out of date, fetching failed: %s)", reason(err))
+				} else if base == "" {
+					base = defaultBranch(r.Main)
+				}
 			}
 		}
-		if from = defaultBranch(r.Main); from == "" {
+		if from = base; from == "" {
 			from = "HEAD"
 		}
 	}
@@ -97,11 +108,11 @@ func (Worktrees) Add(r domain.Repo, path, branch, from string) (string, error) {
 // repo can take minutes. Two fetches at once can both try to move the branch,
 // and git fails the loser even though the branch is now up to date, so a lost
 // race is tried again.
-func fetchDefault(dir string) error {
+func fetchDefault(dir, base string) error {
 	// Leave FETCH_HEAD alone, since another chat may be about to merge it.
 	args := []string{"fetch", "-q", "--no-tags", "--no-auto-maintenance",
 		"--no-recurse-submodules", "--no-write-fetch-head", "origin"}
-	if branch, ok := strings.CutPrefix(defaultBranch(dir), "refs/remotes/origin/"); ok {
+	if branch, ok := strings.CutPrefix(base, "refs/remotes/origin/"); ok {
 		args = append(args, "refs/heads/"+branch)
 	}
 	var err error
