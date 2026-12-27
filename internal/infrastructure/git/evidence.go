@@ -14,12 +14,11 @@ import (
 
 // evidence implements domain.Evidence. It only reads.
 type evidence struct {
-	repo    domain.Repo
-	tree    domain.Worktree
-	prs     func() ([]domain.PullRequest, error)
-	base    string
-	baseSet bool
-	dir     string
+	repo domain.Repo
+	tree domain.Worktree
+	prs  func() ([]domain.PullRequest, error)
+	info *repoInfo
+	dir  string
 }
 
 // gitDir is where git keeps this worktree's own HEAD, index and history.
@@ -139,6 +138,11 @@ func hasFiles(dir string) bool {
 // HiddenFile finds a file marked assume-unchanged or skip-worktree. Sparse
 // checkouts mark absent files the same way, and those are fine.
 func (e *evidence) HiddenFile() (string, error) {
+	if dir, err := e.gitDir(); err == nil {
+		if hidden, ok := hiddenFileFromIndex(filepath.Join(dir, "index"), e.tree.Path); ok {
+			return hidden, nil
+		}
+	}
 	out, err := run(e.tree.Path, "ls-files", "-v", "-z")
 	if err != nil {
 		return "", err
@@ -177,8 +181,13 @@ func (e *evidence) LastUsed() (time.Time, error) {
 }
 
 func (e *evidence) InDefaultBranch() (bool, error) {
-	base := e.base
-	if !e.baseSet {
+	var base string
+	if e.info != nil {
+		if e.info.baseOID != "" && e.tree.Head == e.info.baseOID {
+			return true, nil
+		}
+		base = e.info.baseRef
+	} else {
 		base = defaultBranch(e.tree.Path)
 	}
 	if base == "" {
@@ -224,6 +233,9 @@ func hasCommitVerb(entry string) bool {
 }
 
 func (e *evidence) UnpushedCommits() (int, error) {
+	if e.info != nil && e.info.remoteOIDs[e.tree.Head] {
+		return 0, nil
+	}
 	return count(e.tree.Path, e.tree.Head, "--not", "--remotes")
 }
 
@@ -236,8 +248,11 @@ func (e *evidence) StrandedCommits() (int, error) {
 }
 
 func (e *evidence) HeadStranded() (bool, error) {
-	n, err := count(e.repo.Main, e.tree.Head, "--not", "--branches", "--remotes", "--tags")
-	return n > 0, err
+	if e.info != nil && e.info.allRefOIDs[e.tree.Head] {
+		return false, nil
+	}
+	out, err := line(e.repo.Main, "rev-list", "--max-count=1", e.tree.Head, "--not", "--branches", "--remotes", "--tags")
+	return out != "", err
 }
 
 func (e *evidence) PullRequests() ([]domain.PullRequest, error) {
