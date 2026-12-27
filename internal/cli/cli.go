@@ -20,6 +20,7 @@ const usage = `lanes: one place for every worktree
   lanes [repo]                 show worktrees and what state they're in
   lanes new [repo] <name>      make one in ~/lanes/<repo>/<name> and print its path
   lanes clean [repo]           remove the finished ones, after asking
+  lanes clean --builds [repo]  clear Rust build folders unused for 3 days
   lanes version                print the version
 
 list and clean cover the repo or folder you're in. Name a repo to pick another,
@@ -32,6 +33,9 @@ Options
 
 clean never touches uncommitted changes, unpushed commits, open pull requests or
 ignored files it doesn't recognise, and it always keeps the branch.
+
+clean --builds keeps every lane and all code. It covers main checkouts too, skips
+running builds, and keeps finished apps.
 `
 
 // version is filled in by the release build.
@@ -46,8 +50,8 @@ func currentVersion() string {
 }
 
 type options struct {
-	size, json, all, yes, dryRun bool
-	from                         string
+	size, json, all, yes, dryRun, builds bool
+	from                                 string
 }
 
 // Run runs one command. The application is only built once the arguments make
@@ -91,6 +95,9 @@ func Run(args []string, build func() (*app.Service, error)) error {
 	if len(words) == 1 {
 		scope.Repo = words[0]
 	}
+	if opt.builds {
+		return cleanBuilds(s, scope, opt)
+	}
 	lanes, orphans, err := s.List(scope)
 	if err != nil {
 		return err
@@ -121,6 +128,7 @@ func parse(cmd string, args []string) (opt options, words []string, err error) {
 		fl.BoolVar(&opt.all, "all", false, "")
 		fl.BoolVar(&opt.yes, "yes", false, "")
 		fl.BoolVar(&opt.dryRun, "dry-run", false, "")
+		fl.BoolVar(&opt.builds, "builds", false, "")
 	case "new":
 		fl.StringVar(&opt.from, "from", "", "")
 	}

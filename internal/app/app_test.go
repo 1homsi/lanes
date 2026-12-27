@@ -13,6 +13,7 @@ import (
 
 	"github.com/1homsi/lanes/internal/app"
 	"github.com/1homsi/lanes/internal/domain"
+	"github.com/1homsi/lanes/internal/infrastructure/cargo"
 	"github.com/1homsi/lanes/internal/infrastructure/git"
 	"github.com/1homsi/lanes/internal/infrastructure/github"
 	"github.com/1homsi/lanes/internal/infrastructure/system"
@@ -72,10 +73,11 @@ func newWorld(t *testing.T) *world {
 			}
 			return answers
 		}},
-		Machine: w,
-		Rules:   domain.Rules{Quiet: 2 * time.Hour, EmptyAfter: 72 * time.Hour},
-		Root:    root,
-		Now:     func() time.Time { return time.Now().Add(30 * 24 * time.Hour) }, // nothing counts as recent
+		BuildFolders: cargo.Builds{},
+		Machine:      w,
+		Rules:        domain.Rules{Quiet: 2 * time.Hour, EmptyAfter: 72 * time.Hour, BuildAfter: 72 * time.Hour},
+		Root:         root,
+		Now:          func() time.Time { return time.Now().Add(30 * 24 * time.Hour) }, // nothing counts as recent
 	}
 	remote := filepath.Join(dir, "remote.git")
 	w.git(dir, "init", "-q", "--bare", remote)

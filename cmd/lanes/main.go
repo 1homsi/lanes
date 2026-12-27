@@ -9,6 +9,7 @@ import (
 	"github.com/1homsi/lanes/internal/app"
 	"github.com/1homsi/lanes/internal/cli"
 	"github.com/1homsi/lanes/internal/domain"
+	"github.com/1homsi/lanes/internal/infrastructure/cargo"
 	"github.com/1homsi/lanes/internal/infrastructure/config"
 	"github.com/1homsi/lanes/internal/infrastructure/git"
 	"github.com/1homsi/lanes/internal/infrastructure/github"
@@ -30,12 +31,14 @@ func build() (*app.Service, error) {
 	}
 	hours := func(h float64) time.Duration { return time.Duration(h * float64(time.Hour)) }
 	return &app.Service{
-		Repos:     git.Repos{Scan: append([]string{c.Root}, c.Scan...)},
-		Worktrees: git.Worktrees{PullRequests: github.PullRequests},
-		Machine:   system.Machine{},
+		Repos:        git.Repos{Scan: append([]string{c.Root}, c.Scan...)},
+		Worktrees:    git.Worktrees{PullRequests: github.PullRequests},
+		BuildFolders: cargo.Builds{},
+		Machine:      system.Machine{},
 		Rules: domain.Rules{
 			Quiet:      hours(c.QuietHours),
 			EmptyAfter: hours(c.EmptyDays * 24),
+			BuildAfter: hours(c.BuildDays * 24),
 			Disposable: c.Disposable,
 		},
 		Root: c.Root,

@@ -12,6 +12,8 @@ type Rules struct {
 	Quiet time.Duration
 	// EmptyAfter is the same, for lanes where nothing was ever committed.
 	EmptyAfter time.Duration
+	// BuildAfter is the same, for build folders.
+	BuildAfter time.Duration
 	// Disposable lists ignored paths that are safe to lose, on top of the
 	// built-in ones. "gen" matches a folder of that name anywhere; "a/b"
 	// matches that path from the top of the worktree.
@@ -21,7 +23,8 @@ type Rules struct {
 // Moment is what was true of the whole machine when judging.
 type Moment struct {
 	Now time.Time
-	// Running lists the working folders of running processes; nil if unknown.
+	// Running lists the folders and files running programs were started in and
+	// from; nil if unknown.
 	Running []string
 }
 

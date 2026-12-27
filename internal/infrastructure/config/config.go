@@ -26,6 +26,9 @@ type Config struct {
 	QuietHours float64 `json:"quiet_hours"`
 	// EmptyDays is the same, for lanes where nothing was ever committed.
 	EmptyDays float64 `json:"empty_days"`
+	// BuildDays is how long a build folder must sit unused before
+	// `lanes clean --builds` takes it.
+	BuildDays float64 `json:"build_days"`
 }
 
 // Load reads the config file, falling back to defaults for anything missing.
@@ -39,6 +42,7 @@ func Load() (Config, error) {
 		Scan:       []string{filepath.Join(home, "dev")},
 		QuietHours: 2,
 		EmptyDays:  3,
+		BuildDays:  3,
 	}
 	file := os.Getenv("LANES_CONFIG")
 	if file == "" {

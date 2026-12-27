@@ -18,18 +18,9 @@ type Scope struct {
 
 // List judges every worktree in scope.
 func (s *Service) List(scope Scope) (lanes []domain.Lane, orphans []string, err error) {
-	repos, orphans := s.Repos.All()
-	switch {
-	case scope.Repo != "":
-		repos, orphans = named(repos, scope.Repo), nil
-		if len(repos) == 0 {
-			return nil, nil, fmt.Errorf("no repo called %q", scope.Repo)
-		}
-	case !scope.All:
-		repos, orphans = s.nearby(repos, orphans, scope.Here)
-		if len(repos) == 0 {
-			return nil, nil, errors.New("no repos in this folder, try lanes --all")
-		}
+	repos, orphans, err := s.reposIn(scope)
+	if err != nil {
+		return nil, nil, err
 	}
 	for _, r := range repos {
 		for _, w := range r.Worktrees {
@@ -42,6 +33,23 @@ func (s *Service) List(scope Scope) (lanes []domain.Lane, orphans []string, err 
 		lanes[i] = s.Rules.Judge(lanes[i].Repo, lanes[i].Worktree, evidence[i], at)
 	})
 	return lanes, orphans, nil
+}
+
+func (s *Service) reposIn(scope Scope) ([]domain.Repo, []string, error) {
+	repos, orphans := s.Repos.All()
+	switch {
+	case scope.Repo != "":
+		repos, orphans = named(repos, scope.Repo), nil
+		if len(repos) == 0 {
+			return nil, nil, fmt.Errorf("no repo called %q", scope.Repo)
+		}
+	case !scope.All:
+		repos, orphans = s.nearby(repos, orphans, scope.Here)
+		if len(repos) == 0 {
+			return nil, nil, errors.New("no repos in this folder, try --all")
+		}
+	}
+	return repos, orphans, nil
 }
 
 func named(repos []domain.Repo, name string) []domain.Repo {

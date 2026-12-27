@@ -7,6 +7,7 @@ ones without losing work.
 lanes [repo]              show worktrees and what state they're in
 lanes new [repo] <name>   make one in ~/lanes/<repo>/<name> and print its path
 lanes clean [repo]        remove the finished ones, after asking
+lanes clean --builds      clear Rust build folders nobody has used for 3 days
 ```
 
 `lanes` and `lanes clean` cover the repo or folder you're in. Name a repo to pick
@@ -32,6 +33,16 @@ Lanes used in the last 2 hours are left alone. Each one is checked again right
 before it's removed, git is never forced, and the branch always stays.
 
 It doesn't look for separate clones, containers or databases.
+
+## Build folders
+
+Every worktree gets its own Rust `target` folder, often several GB.
+`lanes clean --builds` lists the ones unused for 3 days, in worktrees and main
+checkouts, and clears them after asking. The only cost is a full build next time.
+
+It only takes folders that cargo made and git ignores. It skips running builds,
+and folders a program is running from. Running a built program counts as using
+it. Finished apps in `bundle` folders stay, but other release builds go.
 
 ## Install
 
@@ -59,7 +70,8 @@ kept, because it can't be proven merged.
   "scan": ["~/dev"],
   "disposable": ["gen", "api/generated"],
   "quiet_hours": 2,
-  "empty_days": 3
+  "empty_days": 3,
+  "build_days": 3
 }
 ```
 
@@ -72,7 +84,7 @@ A plain name matches anywhere; a path matches from the top of the worktree.
 cmd/lanes                  plugs everything together
 internal/domain            the rules: what state a worktree is in, what may go
 internal/app               list, create and clean, plus what they need from outside
-internal/infrastructure    git, GitHub, this computer, the config file
+internal/infrastructure    git, GitHub, cargo, this computer, the config file
 internal/cli               arguments and output
 ```
 

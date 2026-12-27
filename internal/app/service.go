@@ -1,4 +1,5 @@
-// Package app carries out what a user asks for: list, make and clean lanes.
+// Package app carries out what a user asks for: list, make and clean lanes, and
+// clear old build folders.
 package app
 
 import (
@@ -30,7 +31,8 @@ type Worktrees interface {
 
 // Machine knows about this computer.
 type Machine interface {
-	// Running lists the working folders of running processes; nil if unknown.
+	// Running lists the folders and files running programs were started in and
+	// from; nil if unknown.
 	Running() []string
 	DiskUseKB(path string) int64
 	RemoveIfEmpty(dir string)
@@ -38,12 +40,13 @@ type Machine interface {
 
 // Service is the application. Root is the folder new lanes go in.
 type Service struct {
-	Repos     Repos
-	Worktrees Worktrees
-	Machine   Machine
-	Rules     domain.Rules
-	Root      string
-	Now       func() time.Time
+	Repos        Repos
+	Worktrees    Worktrees
+	BuildFolders Builds
+	Machine      Machine
+	Rules        domain.Rules
+	Root         string
+	Now          func() time.Time
 }
 
 func (s *Service) moment() domain.Moment {
