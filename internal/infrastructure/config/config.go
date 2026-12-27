@@ -1,4 +1,5 @@
-package main
+// Package config reads the user's settings.
+package config
 
 import (
 	"encoding/json"
@@ -27,7 +28,8 @@ type Config struct {
 	EmptyDays float64 `json:"empty_days"`
 }
 
-func loadConfig() (Config, error) {
+// Load reads the config file, falling back to defaults for anything missing.
+func Load() (Config, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return Config{}, err

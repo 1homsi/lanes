@@ -58,6 +58,20 @@ make test
 `disposable` lists ignored files that are safe to lose, such as generated code.
 A plain name matches anywhere; a path matches from the top of the worktree.
 
+## Layout
+
+```
+cmd/lanes                  plugs everything together
+internal/domain            the rules: what state a worktree is in, what may go
+internal/app               list, create and clean, plus what they need from outside
+internal/infrastructure    git, GitHub, this computer, the config file
+internal/cli               arguments and output
+```
+
+`domain` imports nothing else from here and never runs a command, so every rule
+about deleting is tested without git. To change what `clean` may remove, start in
+`internal/domain/judge.go`.
+
 ## Rule for agents
 
 Add this to `CLAUDE.md` or `AGENTS.md`:

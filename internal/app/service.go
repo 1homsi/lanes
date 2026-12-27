@@ -1,0 +1,49 @@
+// Package app carries out what a user asks for: list, make and clean lanes.
+package app
+
+import (
+	"time"
+
+	"github.com/1homsi/lanes/internal/domain"
+)
+
+// Repos finds repositories.
+type Repos interface {
+	// All searches the scan folders. Orphans are worktree folders whose
+	// repository no longer knows about them.
+	All() (repos []domain.Repo, orphans []string)
+	// At returns the repository that a folder belongs to.
+	At(dir string) (domain.Repo, error)
+}
+
+// Worktrees reads and changes worktrees.
+type Worktrees interface {
+	Evidence(domain.Repo, domain.Worktree) domain.Evidence
+	// Add makes a worktree and says what it started from. It refuses to touch
+	// a path that exists. An empty from means the default branch.
+	Add(repo domain.Repo, path, branch, from string) (start string, err error)
+	// Remove deletes a worktree without forcing, and leaves its branch.
+	Remove(domain.Repo, domain.Worktree) error
+}
+
+// Machine knows about this computer.
+type Machine interface {
+	// Running lists the working folders of running processes; nil if unknown.
+	Running() []string
+	DiskUseKB(path string) int64
+	RemoveIfEmpty(dir string)
+}
+
+// Service is the application. Root is the folder new lanes go in.
+type Service struct {
+	Repos     Repos
+	Worktrees Worktrees
+	Machine   Machine
+	Rules     domain.Rules
+	Root      string
+	Now       func() time.Time
+}
+
+func (s *Service) moment() domain.Moment {
+	return domain.Moment{Now: s.Now(), Running: s.Machine.Running()}
+}

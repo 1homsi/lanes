@@ -1,7 +1,7 @@
 .PHONY: build test install
 
 build:
-	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/lanes .
+	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/lanes ./cmd/lanes
 
 test:
 	go vet ./...
