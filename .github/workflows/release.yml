@@ -17,12 +17,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  test:
-    if: github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/ci.yml
-
   release:
-    needs: test
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -36,6 +32,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - run: make test
       - name: Pick the version
         id: version
         env:
