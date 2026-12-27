@@ -1,0 +1,71 @@
+# lanes
+
+Finds the git worktrees your coding agents leave behind, and clears the finished
+ones without losing work.
+
+```
+lanes [repo]              show worktrees and what state they're in
+lanes new [repo] <name>   make one in ~/lanes/<repo>/<name> and print its path
+lanes clean [repo]        remove the finished ones, after asking
+```
+
+`lanes` and `lanes clean` cover the repo or folder you're in. Name a repo to pick
+another, or add `--all` for every repo.
+
+`lanes --size` adds disk use, `lanes --json` is for scripts, and
+`lanes clean --dry-run` only shows what would go.
+
+It asks git which worktrees each repo has, so it finds them wherever they were
+made.
+
+## What clean removes
+
+- **Merged:** the commits are in the default branch, or a merged GitHub pull
+  request contains them (this covers squash merges).
+- **Empty:** nothing was ever committed, and it has sat untouched for 3 days.
+- **Gone:** the folder no longer exists and only git's record is left.
+
+It keeps everything else: uncommitted changes, unpushed commits, open pull
+requests, locked worktrees, ones a program is running in, submodules, ignored
+files it doesn't recognise (such as `.env`), and anything it couldn't check.
+Lanes used in the last 2 hours are left alone. Each one is checked again right
+before it's removed, git is never forced, and the branch always stays.
+
+It doesn't look for separate clones, containers or databases.
+
+## Setup
+
+Needs Go, git and `lsof`. `gh` is optional, but without it squash-merged work is
+kept, because it can't be proven merged.
+
+```
+make install    # builds and copies it to ~/.local/bin
+make test
+```
+
+`~/.config/lanes/config.json`, where every field is optional:
+
+```json
+{
+  "root": "~/lanes",
+  "scan": ["~/dev"],
+  "disposable": ["gen", "api/generated"],
+  "quiet_hours": 2,
+  "empty_days": 3
+}
+```
+
+`disposable` lists ignored files that are safe to lose, such as generated code.
+A plain name matches anywhere; a path matches from the top of the worktree.
+
+## Rule for agents
+
+Add this to `CLAUDE.md` or `AGENTS.md`:
+
+```markdown
+# Worktrees
+
+- To make a git worktree, run `lanes new <repo> <name>` (or `lanes new <name>` inside the repo). It prints the new folder's path. Don't use `git worktree add` or put worktrees anywhere else.
+- Run `lanes --all` to see every worktree and its state.
+- Only run `lanes clean` when the user asks for a cleanup. Never delete a worktree folder by hand.
+```
