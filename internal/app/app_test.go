@@ -3,15 +3,18 @@ package app_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/1homsi/lanes/internal/app"
 	"github.com/1homsi/lanes/internal/domain"
 	"github.com/1homsi/lanes/internal/infrastructure/git"
+	"github.com/1homsi/lanes/internal/infrastructure/github"
 	"github.com/1homsi/lanes/internal/infrastructure/system"
 )
 
@@ -62,8 +65,12 @@ func newWorld(t *testing.T) *world {
 	root := filepath.Join(dir, "lanes")
 	w.s = &app.Service{
 		Repos: git.Repos{Scan: []string{root, w.dev}},
-		Worktrees: git.Worktrees{PullRequests: func(string, string) ([]domain.PullRequest, error) {
-			return w.prs, w.prErr
+		Worktrees: git.Worktrees{PullRequests: func(ask []github.Branch) map[github.Branch]github.Answer {
+			answers := map[github.Branch]github.Answer{}
+			for _, b := range ask {
+				answers[b] = github.Answer{PullRequests: w.prs, Err: w.prErr}
+			}
+			return answers
 		}},
 		Machine: w,
 		Rules:   domain.Rules{Quiet: 2 * time.Hour, EmptyAfter: 72 * time.Hour},
@@ -416,5 +423,84 @@ func TestCreate(t *testing.T) {
 	}
 	if _, err := w.s.Create("", "nowhere", "", "/"); err == nil {
 		t.Error("made a lane without a repo")
+	}
+}
+
+// upstream pushes a new commit to the remote that the main clone hasn't seen.
+func (w *world) upstream(n int) string {
+	w.t.Helper()
+	dir := filepath.Join(filepath.Dir(w.dev), "colleague")
+	if !exists(dir) {
+		w.git(w.dev, "clone", "-q", "-b", "main", w.git(w.main, "remote", "get-url", "origin"), dir)
+	}
+	for i := range n {
+		w.git(dir, "branch", "-f", fmt.Sprintf("b%d", i))
+	}
+	head := w.commit(dir)
+	w.git(dir, "push", "-q", "--all", "origin")
+	return head
+}
+
+func TestCreateWhileOthersFetch(t *testing.T) {
+	w := newWorld(t)
+	for round := range 5 {
+		head := w.upstream(20)
+		var wg sync.WaitGroup
+		for i := range 4 {
+			wg.Go(func() { // another chat fetching everything
+				_, _ = system.Run(time.Minute, w.main, "git", "fetch", "-q", "origin")
+			})
+			wg.Go(func() {
+				made, err := w.s.Create("app", fmt.Sprintf("r%d-%d", round, i), "", "/")
+				if err != nil {
+					t.Errorf("round %d: %v", round, err)
+					return
+				}
+				if made.Start != "origin/main" {
+					t.Errorf("round %d: started from %s", round, made.Start)
+				}
+				if got, _ := system.Run(time.Minute, made.Path, "git", "rev-parse", "HEAD"); strings.TrimSpace(got) != head {
+					t.Errorf("round %d: not on the newest commit", round)
+				}
+			})
+		}
+		wg.Wait()
+	}
+}
+
+func TestCreateFetchesOnlyTheDefaultBranch(t *testing.T) {
+	w := newWorld(t)
+	w.upstream(3)
+	w.lane("x")
+	if refs := w.git(w.main, "branch", "-r", "--list", "origin/b*"); refs != "" {
+		t.Errorf("also fetched %s", refs)
+	}
+}
+
+func TestCreateSaysWhyFetchingFailed(t *testing.T) {
+	w := newWorld(t)
+	w.git(w.main, "remote", "set-url", "origin", "/no/such/remote")
+	made, err := w.s.Create("app", "x", "", "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(made.Start, "origin/main (may be out of date") || !strings.Contains(made.Start, "/no/such/remote") {
+		t.Errorf("unhelpful: %s", made.Start)
+	}
+}
+
+func TestCreateRetriesALostRace(t *testing.T) {
+	w := newWorld(t)
+	head := w.upstream(0)
+	// Stand in for another fetch that is moving the branch right now.
+	lock := filepath.Join(w.main, ".git", "refs", "remotes", "origin", "main.lock")
+	write(t, lock, "")
+	time.AfterFunc(600*time.Millisecond, func() { os.Remove(lock) })
+	made, err := w.s.Create("app", "x", "", "/")
+	if err != nil || made.Start != "origin/main" {
+		t.Fatalf("%+v, %v", made, err)
+	}
+	if w.git(made.Path, "rev-parse", "HEAD") != head {
+		t.Fatal("not on the newest commit")
 	}
 }

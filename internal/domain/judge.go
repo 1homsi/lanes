@@ -107,7 +107,7 @@ func (c *hearing) unsaved() bool {
 	} else if busy {
 		return c.verdict(Dirty, "a merge, rebase or similar is half done")
 	}
-	changed, ignored, err := c.ev.Files()
+	changed, err := c.ev.ChangedFiles()
 	if err != nil {
 		return c.unsure("for changes", err)
 	}
@@ -124,7 +124,6 @@ func (c *hearing) unsaved() bool {
 	} else if subs {
 		return c.verdict(Unsure, "has submodules, remove it by hand")
 	}
-	c.lane.Ignored = c.rules.keepsakes(ignored)
 	return false
 }
 
@@ -200,7 +199,11 @@ func (c *hearing) unfinished(note string) bool {
 
 // clear is the only way a lane that still has a folder becomes removable.
 func (c *hearing) clear(s State, note string, quiet time.Duration) bool {
-	if len(c.lane.Ignored) > 0 {
+	ignored, err := c.ev.IgnoredFiles()
+	if err != nil {
+		return c.unsure("for ignored files", err)
+	}
+	if c.lane.Ignored = c.rules.keepsakes(ignored); len(c.lane.Ignored) > 0 {
 		return c.verdict(Leftover, "%s, but has ignored files: %s", note, someOf(c.lane.Ignored))
 	}
 	used, err := c.ev.LastUsed()

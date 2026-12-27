@@ -18,7 +18,9 @@ type Repos interface {
 
 // Worktrees reads and changes worktrees.
 type Worktrees interface {
-	Evidence(domain.Repo, domain.Worktree) domain.Evidence
+	// Evidence returns one per lane, in order. Asking for many at once lets
+	// slow lookups be shared.
+	Evidence([]domain.Lane) []domain.Evidence
 	// Add makes a worktree and says what it started from. It refuses to touch
 	// a path that exists. An empty from means the default branch.
 	Add(repo domain.Repo, path, branch, from string) (start string, err error)

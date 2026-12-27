@@ -8,8 +8,10 @@ type Evidence interface {
 	FolderExists() (bool, error)
 	// HalfDone reports a merge, rebase, cherry-pick or similar in progress.
 	HalfDone() (bool, error)
-	// Files lists changed files, untracked ones included, and ignored ones.
-	Files() (changed []string, ignored []IgnoredFile, err error)
+	// ChangedFiles includes untracked files.
+	ChangedFiles() ([]string, error)
+	// IgnoredFiles is slow in big worktrees, so it's asked last.
+	IgnoredFiles() ([]IgnoredFile, error)
 	// HiddenFile names a file whose edits git was told not to report, or "".
 	HiddenFile() (string, error)
 	HasSubmodules() (bool, error)

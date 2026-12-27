@@ -1,25 +1,62 @@
 package git
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/1homsi/lanes/internal/domain"
+	"github.com/1homsi/lanes/internal/infrastructure/github"
 	"github.com/1homsi/lanes/internal/infrastructure/system"
+	"github.com/1homsi/lanes/internal/parallel"
 )
 
 // Worktrees implements app.Worktrees.
 type Worktrees struct {
-	// PullRequests looks up those opened from a branch of a remote.
-	PullRequests func(remote, branch string) ([]domain.PullRequest, error)
+	// PullRequests looks up many branches at once.
+	PullRequests func([]github.Branch) map[github.Branch]github.Answer
 }
 
-// Evidence gathers facts about one worktree as they are asked for.
-func (t Worktrees) Evidence(r domain.Repo, w domain.Worktree) domain.Evidence {
-	return &evidence{repo: r, tree: w, pullRequests: t.PullRequests}
+// Evidence starts looking up pull requests for all lanes in the background, so
+// GitHub answers while git is being asked everything else.
+func (t Worktrees) Evidence(lanes []domain.Lane) []domain.Evidence {
+	remotes := map[string]string{} // by main worktree
+	for _, l := range lanes {
+		remotes[l.Repo.Main] = ""
+	}
+	mains := slices.Collect(maps.Keys(remotes))
+	urls := make([]string, len(mains))
+	parallel.Do(len(mains), 8, func(i int) { urls[i], _ = line(mains[i], "remote", "get-url", "origin") })
+	for i, m := range mains {
+		remotes[m] = urls[i]
+	}
+	var ask []github.Branch
+	for _, l := range lanes {
+		if l.Worktree.Branch != "" && !l.Worktree.Locked && exists(l.Worktree.Path) {
+			ask = append(ask, github.Branch{Remote: remotes[l.Repo.Main], Name: l.Worktree.Branch})
+		}
+	}
+	answers := make(chan map[github.Branch]github.Answer, 1)
+	go func() { answers <- t.PullRequests(ask) }()
+	wait := sync.OnceValue(func() map[github.Branch]github.Answer { return <-answers })
+
+	all := make([]domain.Evidence, len(lanes))
+	for i, l := range lanes {
+		all[i] = &evidence{repo: l.Repo, tree: l.Worktree, prs: func() ([]domain.PullRequest, error) {
+			a, ok := wait()[github.Branch{Remote: remotes[l.Repo.Main], Name: l.Worktree.Branch}]
+			if !ok {
+				return nil, errors.New("not looked up")
+			}
+			return a.PullRequests, a.Err
+		}}
+	}
+	return all
 }
 
 // Add reuses the branch if it exists. Otherwise it fetches and starts a new one
@@ -38,22 +75,60 @@ func (Worktrees) Add(r domain.Repo, path, branch, from string) (string, error) {
 		if from != "" {
 			return "", fmt.Errorf("branch %s already exists, so --from can't apply", branch)
 		}
-		_, err = system.Run(10*time.Minute, r.Main, "git", "worktree", "add", path, branch)
+		_, err = system.Run(10*time.Minute, r.Main, "git", "-c", "checkout.workers=0", "worktree", "add", path, branch)
 		return "existing branch " + branch, err
 	}
 	stale := ""
 	if from == "" {
 		if _, err := run(r.Main, "remote", "get-url", "origin"); err == nil {
-			if _, err := system.Run(2*time.Minute, r.Main, "git", "fetch", "-q", "origin"); err != nil {
-				stale = " (couldn't fetch, so it may be out of date)"
+			if err := fetchDefault(r.Main); err != nil {
+				stale = fmt.Sprintf(" (may be out of date, fetching failed: %s)", reason(err))
 			}
 		}
 		if from = defaultBranch(r.Main); from == "" {
 			from = "HEAD"
 		}
 	}
-	_, err := system.Run(10*time.Minute, r.Main, "git", "worktree", "add", "--no-track", "-b", branch, path, from)
+	_, err := system.Run(10*time.Minute, r.Main, "git", "-c", "checkout.workers=0", "worktree", "add", "--no-track", "-b", branch, path, from)
 	return strings.TrimPrefix(from, "refs/remotes/") + stale, err
+}
+
+// fetchDefault updates only the default branch: fetching every branch of a busy
+// repo can take minutes. Two fetches at once can both try to move the branch,
+// and git fails the loser even though the branch is now up to date, so a lost
+// race is tried again.
+func fetchDefault(dir string) error {
+	// Leave FETCH_HEAD alone, since another chat may be about to merge it.
+	args := []string{"fetch", "-q", "--no-tags", "--no-auto-maintenance",
+		"--no-recurse-submodules", "--no-write-fetch-head", "origin"}
+	if branch, ok := strings.CutPrefix(defaultBranch(dir), "refs/remotes/origin/"); ok {
+		args = append(args, "refs/heads/"+branch)
+	}
+	var err error
+	for try := range 5 {
+		time.Sleep(time.Duration(try) * 200 * time.Millisecond)
+		_, err = system.Run(2*time.Minute, dir, "git", args...)
+		if err == nil || !lostRace(err) {
+			return err
+		}
+	}
+	return err
+}
+
+func lostRace(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "cannot lock ref") || strings.Contains(msg, ".lock': File exists")
+}
+
+// reason picks the line of git's output that says what went wrong.
+func reason(err error) string {
+	first, _, _ := strings.Cut(err.Error(), "\n")
+	for l := range strings.SplitSeq(err.Error(), "\n") {
+		if strings.HasPrefix(l, "error: ") || strings.HasPrefix(l, "fatal: ") {
+			return l
+		}
+	}
+	return first
 }
 
 // Remove never forces, so git gets the last word on uncommitted changes.

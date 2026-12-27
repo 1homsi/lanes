@@ -37,9 +37,9 @@ func (s *Service) List(scope Scope) (lanes []domain.Lane, orphans []string, err 
 		}
 	}
 	at := s.moment()
-	parallel.Do(len(lanes), 8, func(i int) {
-		r, w := lanes[i].Repo, lanes[i].Worktree
-		lanes[i] = s.Rules.Judge(r, w, s.Worktrees.Evidence(r, w), at)
+	evidence := s.Worktrees.Evidence(lanes)
+	parallel.Do(len(lanes), 16, func(i int) {
+		lanes[i] = s.Rules.Judge(lanes[i].Repo, lanes[i].Worktree, evidence[i], at)
 	})
 	return lanes, orphans, nil
 }

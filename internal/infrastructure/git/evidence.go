@@ -14,10 +14,10 @@ import (
 
 // evidence implements domain.Evidence. It only reads.
 type evidence struct {
-	repo         domain.Repo
-	tree         domain.Worktree
-	pullRequests func(remote, branch string) ([]domain.PullRequest, error)
-	dir          string
+	repo domain.Repo
+	tree domain.Worktree
+	prs  func() ([]domain.PullRequest, error)
+	dir  string
 }
 
 // gitDir is where git keeps this worktree's own HEAD, index and history.
@@ -53,9 +53,23 @@ func (e *evidence) HalfDone() (bool, error) {
 	return false, nil
 }
 
-// Files overrides any git setting that would hide some of them.
-func (e *evidence) Files() (changed []string, ignored []domain.IgnoredFile, err error) {
-	out, err := run(e.tree.Path, "status", "--porcelain=v1", "-z", "--ignored=traditional",
+// ChangedFiles overrides any git setting that would hide some of them.
+func (e *evidence) ChangedFiles() ([]string, error) {
+	changed, _, err := e.status("--ignored=no")
+	return changed, err
+}
+
+func (e *evidence) IgnoredFiles() ([]domain.IgnoredFile, error) {
+	_, paths, err := e.status("--ignored=traditional")
+	ignored := make([]domain.IgnoredFile, len(paths))
+	for i, p := range paths {
+		ignored[i] = domain.IgnoredFile{Path: p, Worthless: e.worthless(p)}
+	}
+	return ignored, err
+}
+
+func (e *evidence) status(mode string) (changed, ignored []string, err error) {
+	out, err := run(e.tree.Path, "status", "--porcelain=v1", "-z", mode,
 		"--untracked-files=normal", "--ignore-submodules=none")
 	if err != nil {
 		return nil, nil, err
@@ -67,7 +81,7 @@ func (e *evidence) Files() (changed []string, ignored []domain.IgnoredFile, err 
 			continue
 		}
 		if f[:2] == "!!" {
-			ignored = append(ignored, domain.IgnoredFile{Path: f[3:], Worthless: e.worthless(f[3:])})
+			ignored = append(ignored, f[3:])
 			continue
 		}
 		changed = append(changed, f[3:])
@@ -192,11 +206,7 @@ func (e *evidence) HeadStranded() (bool, error) {
 }
 
 func (e *evidence) PullRequests() ([]domain.PullRequest, error) {
-	remote, err := line(e.tree.Path, "remote", "get-url", "origin")
-	if err != nil {
-		return nil, err
-	}
-	return e.pullRequests(remote, e.tree.Branch)
+	return e.prs()
 }
 
 func (e *evidence) PartOf(commit string) bool {

@@ -29,11 +29,10 @@ func (f *fake) err(q string) error {
 	}
 	return nil
 }
-func (f *fake) FolderExists() (bool, error) { return !f.missing, f.err("folder") }
-func (f *fake) HalfDone() (bool, error)     { return f.halfDone, f.err("halfdone") }
-func (f *fake) Files() ([]string, []IgnoredFile, error) {
-	return f.changed, f.ignored, f.err("files")
-}
+func (f *fake) FolderExists() (bool, error)          { return !f.missing, f.err("folder") }
+func (f *fake) HalfDone() (bool, error)              { return f.halfDone, f.err("halfdone") }
+func (f *fake) ChangedFiles() ([]string, error)      { return f.changed, f.err("changed") }
+func (f *fake) IgnoredFiles() ([]IgnoredFile, error) { return f.ignored, f.err("ignored") }
 func (f *fake) HiddenFile() (string, error)          { return f.hidden, f.err("hidden") }
 func (f *fake) HasSubmodules() (bool, error)         { return f.submodules, f.err("submodules") }
 func (f *fake) LastUsed() (time.Time, error)         { return f.used, f.err("used") }
@@ -97,7 +96,7 @@ func TestJudge(t *testing.T) {
 		{"merged with more on top", func(x in) { x.ev.unmerged, x.ev.partOf, x.ev.prs = true, true, []PullRequest{{1, Merged, "z"}} }, Finished, true},
 		{"merged, then changed here", func(x in) { x.ev.unmerged, x.ev.unpushed, x.ev.prs = true, 1, []PullRequest{{1, Merged, "z"}} }, Unpushed, false},
 	}
-	for _, q := range []string{"folder", "halfdone", "files", "hidden", "submodules", "merged", "history", "used"} {
+	for _, q := range []string{"folder", "halfdone", "changed", "ignored", "hidden", "submodules", "merged", "history", "used"} {
 		cases = append(cases, struct {
 			name      string
 			spoil     func(in)
