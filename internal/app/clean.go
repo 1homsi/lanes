@@ -9,10 +9,17 @@ import (
 	"github.com/1homsi/lanes/internal/parallel"
 )
 
-// Clean removes lanes and returns one error per lane, nil where it worked.
+// Cleared is what became of one lane. Copy is the folder its ignored files were
+// copied to, if it had any worth keeping. A copy can outlive a failed removal.
+type Cleared struct {
+	Copy string
+	Err  error
+}
+
+// Clean removes lanes and says how each one went.
 // Minutes may have passed since they were listed, so each is judged again from
 // scratch with new evidence.
-func (s *Service) Clean(lanes []domain.Lane) []error {
+func (s *Service) Clean(lanes []domain.Lane) []Cleared {
 	if len(lanes) == 0 {
 		return nil
 	}
@@ -32,20 +39,20 @@ func (s *Service) Clean(lanes []domain.Lane) []error {
 	repoErrs := make([]error, len(mains))
 	parallel.Do(len(mains), 8, func(i int) { repos[i], repoErrs[i] = s.Repos.At(mains[i]) })
 
-	errs := make([]error, len(lanes))
+	done := make([]Cleared, len(lanes))
 	fresh := make([]domain.Lane, len(lanes))
 	for i, l := range lanes {
 		idx := seen[l.Repo.Main]
-		fresh[i], errs[i] = matchWorktree(l, repos[idx], repoErrs[idx])
+		fresh[i], done[i].Err = matchWorktree(l, repos[idx], repoErrs[idx])
 	}
 	evidence := s.Worktrees.Evidence(fresh)
 	at := <-momentCh
 	parallel.Do(len(lanes), 4, func(i int) {
-		if errs[i] == nil {
-			errs[i] = s.remove(fresh[i], evidence[i], at)
+		if done[i].Err == nil {
+			done[i] = s.remove(fresh[i], evidence[i], at)
 		}
 	})
-	return errs
+	return done
 }
 
 func matchWorktree(l domain.Lane, repo domain.Repo, err error) (domain.Lane, error) {
@@ -64,18 +71,30 @@ func matchWorktree(l domain.Lane, repo domain.Repo, err error) (domain.Lane, err
 	return l, errors.New("git no longer lists it")
 }
 
-func (s *Service) remove(l domain.Lane, ev domain.Evidence, at domain.Moment) error {
+func (s *Service) remove(l domain.Lane, ev domain.Evidence, at domain.Moment) (done Cleared) {
 	again := s.Rules.Judge(l.Repo, l.Worktree, ev, at)
 	if !again.Removable {
-		return fmt.Errorf("changed since it was listed: %s", again.Note)
+		done.Err = fmt.Errorf("changed since it was listed: %s", again.Note)
+		return done
 	}
-	if err := s.Worktrees.Remove(l.Repo, l.Worktree); err != nil {
-		return err
+	if again.State != domain.Gone && len(again.Ignored) > 0 {
+		if done.Copy, done.Err = s.Copies.Save(again, again.Ignored, at.Now); done.Err != nil {
+			done.Err = fmt.Errorf("couldn't copy its ignored files: %w", done.Err)
+			return done
+		}
+	}
+	if done.Err = s.Worktrees.Remove(l.Repo, l.Worktree); done.Err != nil {
+		return done
 	}
 	if parent := filepath.Dir(l.Worktree.Path); filepath.Dir(parent) == s.Root {
 		s.Machine.RemoveIfEmpty(parent)
 	}
-	return nil
+	return done
+}
+
+// DropOldCopies deletes copies of ignored files that have been kept long enough.
+func (s *Service) DropOldCopies() error {
+	return s.Copies.DropBefore(s.Now().Add(-s.Rules.SaveFor))
 }
 
 // Measure returns the disk use of each lane in KB.

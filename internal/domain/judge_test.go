@@ -17,6 +17,7 @@ type fake struct {
 	changed            []string
 	ignored            []string
 	worthless          map[string]bool
+	sizes              map[string]int64
 	hidden             string
 	used               time.Time
 	unpushed, stranded int
@@ -30,11 +31,14 @@ func (f *fake) err(q string) error {
 	}
 	return nil
 }
-func (f *fake) FolderExists() (bool, error)          { return !f.missing, f.err("folder") }
-func (f *fake) HalfDone() (bool, error)              { return f.halfDone, f.err("halfdone") }
-func (f *fake) ChangedFiles() ([]string, error)      { return f.changed, f.err("changed") }
-func (f *fake) IgnoredFiles() ([]string, error)      { return f.ignored, f.err("ignored") }
-func (f *fake) WorthlessIgnored(path string) bool    { return f.worthless[path] }
+func (f *fake) FolderExists() (bool, error)       { return !f.missing, f.err("folder") }
+func (f *fake) HalfDone() (bool, error)           { return f.halfDone, f.err("halfdone") }
+func (f *fake) ChangedFiles() ([]string, error)   { return f.changed, f.err("changed") }
+func (f *fake) IgnoredFiles() ([]string, error)   { return f.ignored, f.err("ignored") }
+func (f *fake) WorthlessIgnored(path string) bool { return f.worthless[path] }
+func (f *fake) IgnoredBytes(p string, _ int64) (int64, error) {
+	return f.sizes[p], f.err("size")
+}
 func (f *fake) HiddenFile() (string, error)          { return f.hidden, f.err("hidden") }
 func (f *fake) HasSubmodules() (bool, error)         { return f.submodules, f.err("submodules") }
 func (f *fake) LastUsed() (time.Time, error)         { return f.used, f.err("used") }
@@ -124,6 +128,27 @@ func TestJudge(t *testing.T) {
 				t.Errorf("bad note %q", got.Note)
 			}
 		})
+	}
+}
+
+func TestIgnoredFilesAreCopiedUpToALimit(t *testing.T) {
+	judge := func(limit int64, ev *fake) Lane {
+		ev.used = now.Add(-30 * 24 * time.Hour)
+		return Rules{SaveUpTo: limit}.Judge(Repo{Main: "/app"}, Worktree{Path: "/w/x", Branch: "x"}, ev, Moment{Now: now, Running: []string{"/"}})
+	}
+	ignored := []string{".env", "data/", "node_modules/"}
+	sizes := map[string]int64{".env": 1, "data/": 99}
+	if l := judge(100, &fake{ignored: ignored, sizes: sizes}); !l.Removable || strings.Join(l.Ignored, " ") != ".env data/" {
+		t.Errorf("at the limit: %+v", l)
+	}
+	if l := judge(99, &fake{ignored: ignored, sizes: sizes}); l.Removable || l.State != Leftover || !strings.HasSuffix(l.Note, "data/, .env") {
+		t.Errorf("over the limit, biggest first: %+v", l)
+	}
+	if l := judge(0, &fake{ignored: ignored, sizes: sizes}); l.Removable || l.State != Leftover {
+		t.Errorf("copying turned off: %+v", l)
+	}
+	if l := judge(100, &fake{ignored: ignored, sizes: sizes, fail: "size"}); l.Removable || l.State != Unsure {
+		t.Errorf("size unknown: %+v", l)
 	}
 }
 

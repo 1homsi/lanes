@@ -27,8 +27,14 @@ func (s *Service) List(scope Scope) (lanes []domain.Lane, orphans []string, err 
 			lanes = append(lanes, domain.Lane{Repo: r, Worktree: w})
 		}
 	}
+	s.judge(lanes)
+	return lanes, orphans, nil
+}
+
+// judge fills in the verdict on each lane.
+func (s *Service) judge(lanes []domain.Lane) {
 	if len(lanes) == 0 {
-		return lanes, orphans, nil
+		return
 	}
 	// Run process scanning concurrently with main-repo metadata and GitHub
 	// lookups, but wait for it to finish before any git command runs inside a
@@ -40,7 +46,6 @@ func (s *Service) List(scope Scope) (lanes []domain.Lane, orphans []string, err 
 	parallel.Do(len(lanes), 16, func(i int) {
 		lanes[i] = s.Rules.Judge(lanes[i].Repo, lanes[i].Worktree, evidence[i], at)
 	})
-	return lanes, orphans, nil
 }
 
 func (s *Service) reposIn(scope Scope) ([]domain.Repo, []string, error) {

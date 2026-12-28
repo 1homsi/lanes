@@ -16,6 +16,9 @@ type Evidence interface {
 	// losing anything: a symlink, an empty folder, or an exact copy of the
 	// main worktree's file.
 	WorthlessIgnored(path string) bool
+	// IgnoredBytes measures an ignored file or folder. It may stop counting
+	// once it's past enough.
+	IgnoredBytes(path string, enough int64) (int64, error)
 	// HiddenFile names a file whose edits git was told not to report, or "".
 	HiddenFile() (string, error)
 	HasSubmodules() (bool, error)

@@ -31,6 +31,8 @@ type Worktrees interface {
 	// a path that exists. An empty from means the default branch. When noFetch
 	// is true, Add skips fetching from origin.
 	Add(repo domain.Repo, path, branch, from string, noFetch bool) (start string, err error)
+	// Refresh brings the default branch up to date with origin.
+	Refresh(domain.Repo) error
 	// Remove deletes a worktree without forcing, and leaves its branch.
 	Remove(domain.Repo, domain.Worktree) error
 }
@@ -44,12 +46,23 @@ type Machine interface {
 	RemoveIfEmpty(dir string)
 }
 
+// Copies keeps ignored files from lanes that were removed.
+type Copies interface {
+	// Save copies paths, relative to the lane, and returns the new folder. When
+	// it fails it leaves nothing behind.
+	Save(lane domain.Lane, paths []string, at time.Time) (folder string, err error)
+	// DropBefore deletes the copies made before then.
+	DropBefore(then time.Time) error
+}
+
 // Service is the application. Root is the folder new lanes go in.
 type Service struct {
 	Repos        Repos
 	Worktrees    Worktrees
 	BuildFolders Builds
 	Machine      Machine
+	Copies       Copies
+	Agents       Agents
 	Rules        domain.Rules
 	Root         string
 	Now          func() time.Time
