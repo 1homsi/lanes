@@ -30,7 +30,7 @@ func (s *Service) pick(repo, here string) (domain.Repo, error) {
 	if repo == "" {
 		r, err := s.Repos.At(here)
 		if err != nil {
-			return r, errors.New("not inside a repo, so say which one: lanes new <repo> <name>")
+			return r, errors.New("not inside a repo, so put the repo before the name")
 		}
 		return r, nil
 	}

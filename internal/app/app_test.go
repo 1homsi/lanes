@@ -14,7 +14,9 @@ import (
 
 	"github.com/1homsi/lanes/internal/app"
 	"github.com/1homsi/lanes/internal/domain"
+	"github.com/1homsi/lanes/internal/infrastructure/agents"
 	"github.com/1homsi/lanes/internal/infrastructure/cargo"
+	"github.com/1homsi/lanes/internal/infrastructure/copies"
 	"github.com/1homsi/lanes/internal/infrastructure/git"
 	"github.com/1homsi/lanes/internal/infrastructure/github"
 	"github.com/1homsi/lanes/internal/infrastructure/system"
@@ -76,6 +78,8 @@ func newWorld(t *testing.T) *world {
 		}},
 		BuildFolders: cargo.Builds{},
 		Machine:      w,
+		Copies:       copies.Folder(filepath.Join(dir, "saved")),
+		Agents:       agents.Files{},
 		Rules:        domain.Rules{Quiet: 2 * time.Hour, EmptyAfter: 72 * time.Hour, BuildAfter: 72 * time.Hour},
 		Root:         root,
 		Now:          func() time.Time { return time.Now().Add(30 * 24 * time.Hour) }, // nothing counts as recent
@@ -145,7 +149,7 @@ func (w *world) want(path string, s domain.State, removable bool) domain.Lane {
 	return domain.Lane{}
 }
 
-func (w *world) remove(l domain.Lane) error { return w.s.Clean([]domain.Lane{l})[0] }
+func (w *world) remove(l domain.Lane) error { return w.s.Clean([]domain.Lane{l})[0].Err }
 
 func (w *world) commit(path string) string {
 	w.t.Helper()
@@ -529,9 +533,9 @@ func TestCleanMultipleLanesInSameRepo(t *testing.T) {
 	w.merge(p1)
 	l1 := w.want(p1, domain.Finished, true)
 	l2 := w.want(p2, domain.Empty, true)
-	for i, err := range w.s.Clean([]domain.Lane{l1, l2}) {
-		if err != nil {
-			t.Fatalf("lane %d: %v", i, err)
+	for i, c := range w.s.Clean([]domain.Lane{l1, l2}) {
+		if c.Err != nil {
+			t.Fatalf("lane %d: %v", i, c.Err)
 		}
 	}
 	if exists(p1) || exists(p2) {

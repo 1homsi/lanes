@@ -29,6 +29,14 @@ type Config struct {
 	// BuildDays is how long a build folder must sit unused before
 	// `lanes clean --builds` takes it.
 	BuildDays float64 `json:"build_days"`
+	// SaveMB is how much a finished lane may hold in ignored files that aren't
+	// disposable. They're copied aside before it goes. Lanes with more stay,
+	// and 0 keeps every lane that has any.
+	SaveMB float64 `json:"save_mb"`
+	// SaveDays is how long those copies are kept.
+	SaveDays float64 `json:"save_days"`
+	// Copies is where they go. It isn't a setting.
+	Copies string `json:"-"`
 }
 
 // Load reads the config file, falling back to defaults for anything missing.
@@ -43,6 +51,9 @@ func Load() (Config, error) {
 		QuietHours: 2,
 		EmptyDays:  3,
 		BuildDays:  3,
+		SaveMB:     100,
+		SaveDays:   30,
+		Copies:     filepath.Join(home, ".local", "state", "lanes", "saved"),
 	}
 	file := os.Getenv("LANES_CONFIG")
 	if file == "" {

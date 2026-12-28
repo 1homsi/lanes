@@ -173,8 +173,11 @@ func lock(target string) ([]*os.File, error) {
 	return held, nil
 }
 
+// unlock releases each lock outright. Closing the file isn't enough: a process
+// that is starting right now briefly holds a copy, and the lock with it.
 func unlock(files []*os.File) {
 	for _, f := range files {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 		f.Close()
 	}
 }

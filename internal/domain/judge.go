@@ -1,7 +1,9 @@
 package domain
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -18,6 +20,11 @@ type Rules struct {
 	// built-in ones. "gen" matches a folder of that name anywhere; "a/b"
 	// matches that path from the top of the worktree.
 	Disposable []string
+	// SaveUpTo is how many bytes of other ignored files may be copied aside so
+	// a finished lane can go. Lanes with more stay. Zero never copies.
+	SaveUpTo int64
+	// SaveFor is how long those copies last.
+	SaveFor time.Duration
 }
 
 // Moment is what was true of the whole machine when judging.
@@ -206,8 +213,11 @@ func (c *hearing) clear(s State, note string, quiet time.Duration) bool {
 	if err != nil {
 		return c.unsure("for ignored files", err)
 	}
-	if c.lane.Ignored = c.rules.keepsakes(ignored, c.ev.WorthlessIgnored); len(c.lane.Ignored) > 0 {
-		return c.verdict(Leftover, "%s, but has ignored files: %s", note, someOf(c.lane.Ignored))
+	c.lane.Ignored = c.rules.keepsakes(ignored, c.ev.WorthlessIgnored)
+	if big, err := c.tooBigToSave(c.lane.Ignored); err != nil {
+		return c.unsure("the size of ignored files", err)
+	} else if len(big) > 0 {
+		return c.verdict(Leftover, "%s, but has ignored files: %s", note, SomeOf(big))
 	}
 	used, err := c.ev.LastUsed()
 	if err != nil {
@@ -217,5 +227,33 @@ func (c *hearing) clear(s State, note string, quiet time.Duration) bool {
 		return c.verdict(s, "%s, used %s ago, so leaving it for now", note, ago(idle))
 	}
 	c.lane.Removable = true
+	if len(c.lane.Ignored) > 0 {
+		note += ", will keep a copy of " + SomeOf(c.lane.Ignored)
+	}
 	return c.verdict(s, "%s", note)
+}
+
+// tooBigToSave returns the paths, biggest first, if together they're more than
+// may be copied aside, and nothing if they fit.
+func (c *hearing) tooBigToSave(paths []string) ([]string, error) {
+	limit := c.rules.SaveUpTo
+	if limit <= 0 {
+		return paths, nil
+	}
+	var total int64
+	sizes := make(map[string]int64, len(paths))
+	for _, p := range paths {
+		size, err := c.ev.IgnoredBytes(p, limit)
+		if err != nil {
+			return nil, err
+		}
+		sizes[p] = size
+		total += size
+	}
+	if total <= limit {
+		return nil, nil
+	}
+	big := slices.Clone(paths)
+	slices.SortStableFunc(big, func(a, b string) int { return cmp.Compare(sizes[b], sizes[a]) })
+	return big, nil
 }

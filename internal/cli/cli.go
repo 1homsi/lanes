@@ -19,8 +19,10 @@ const usage = `lanes: one place for every worktree
 
   lanes [repo]                 show worktrees and what state they're in
   lanes new [repo] <name>      make one in ~/lanes/<repo>/<name> and print its path
-  lanes clean [repo]           remove the finished ones, after asking
+  lanes done [repo] <name>     remove one you've finished with, right away
+  lanes clean [repo]           remove all the finished ones, after asking
   lanes clean --builds [repo]  clear Rust build folders unused for 3 days
+  lanes setup [file...]        tell your coding agents to use lanes
   lanes version                print the version
 
 list and clean cover the repo or folder you're in. Name a repo to pick another,
@@ -31,9 +33,15 @@ Options
   new:    --from <ref>  start somewhere other than the default branch
           --no-fetch    skip fetching from origin
   clean:  --dry-run  only show what would go    --yes   don't ask
+  setup:  --dry-run  only show what would change --yes  don't ask
 
-clean never touches uncommitted changes, unpushed commits, open pull requests or
-ignored files it doesn't recognise, and it always keeps the branch.
+done and clean never touch uncommitted changes, unpushed commits or open pull
+requests, and always keep the branch. Ignored files that a build can't remake are
+copied to ~/.local/state/lanes/saved for 30 days, or keep the lane if they're over
+100 MB. clean also leaves lanes used in the last 2 hours.
+
+setup adds a short rule to the file each agent reads in every chat. Name a file to
+include it too. Running it again updates the rule.
 
 clean --builds keeps every lane and all code. It covers main checkouts too, skips
 running builds, and keeps finished apps.
@@ -61,7 +69,7 @@ func Run(args []string, build func() (*app.Service, error)) error {
 	cmd := "list"
 	if len(args) > 0 {
 		switch args[0] {
-		case "list", "new", "clean":
+		case "list", "new", "done", "clean", "setup":
 			cmd, args = args[0], args[1:]
 		case "help", "-h", "--help":
 			fmt.Print(usage)
@@ -88,8 +96,18 @@ func Run(args []string, build func() (*app.Service, error)) error {
 	if err != nil {
 		return err
 	}
-	if cmd == "new" {
+	switch cmd {
+	case "new":
 		return create(s, words, opt, here)
+	case "done":
+		return done(s, words, here)
+	case "setup":
+		for i := range words {
+			if words[i], err = filepath.Abs(words[i]); err != nil {
+				return err
+			}
+		}
+		return setup(s, words, opt)
 	}
 
 	scope := app.Scope{All: opt.all, Here: here}
@@ -130,6 +148,9 @@ func parse(cmd string, args []string) (opt options, words []string, err error) {
 		fl.BoolVar(&opt.yes, "yes", false, "")
 		fl.BoolVar(&opt.dryRun, "dry-run", false, "")
 		fl.BoolVar(&opt.builds, "builds", false, "")
+	case "setup":
+		fl.BoolVar(&opt.yes, "yes", false, "")
+		fl.BoolVar(&opt.dryRun, "dry-run", false, "")
 	case "new":
 		fl.StringVar(&opt.from, "from", "", "")
 		fl.BoolVar(&opt.noFetch, "no-fetch", false, "")
@@ -146,9 +167,11 @@ func parse(cmd string, args []string) (opt options, words []string, err error) {
 		args = fl.Args()[1:]
 	}
 	switch {
-	case cmd == "new" && (len(words) == 0 || len(words) > 2):
-		err = errors.New("usage: lanes new [repo] <name>")
-	case cmd != "new" && len(words) > 1:
+	case cmd == "new" || cmd == "done":
+		if len(words) == 0 || len(words) > 2 {
+			err = fmt.Errorf("usage: lanes %s [repo] <name>", cmd)
+		}
+	case cmd != "setup" && len(words) > 1:
 		err = errors.New("expected at most one repo")
 	case opt.all && len(words) > 0:
 		err = errors.New("use either a repo name or --all")
@@ -156,11 +179,15 @@ func parse(cmd string, args []string) (opt options, words []string, err error) {
 	return opt, words, err
 }
 
-func create(s *app.Service, words []string, opt options, here string) error {
-	repo, name := "", words[0]
+func repoAndName(words []string) (repo, name string) {
 	if len(words) == 2 {
-		repo, name = words[0], words[1]
+		return words[0], words[1]
 	}
+	return "", words[0]
+}
+
+func create(s *app.Service, words []string, opt options, here string) error {
+	repo, name := repoAndName(words)
 	made, err := s.Create(repo, name, opt.from, here, opt.noFetch)
 	if err != nil {
 		return err
@@ -171,18 +198,18 @@ func create(s *app.Service, words []string, opt options, here string) error {
 }
 
 func clean(s *app.Service, lanes []domain.Lane, opt options) error {
-	var ready []domain.Lane
-	leftover := 0
+	if !opt.dryRun {
+		defer dropOldCopies(s)
+	}
+	var ready, leftover []domain.Lane
 	for _, l := range lanes {
 		if l.Removable {
 			ready = append(ready, l)
 		} else if l.State == domain.Leftover {
-			leftover++
+			leftover = append(leftover, l)
 		}
 	}
-	if leftover > 0 {
-		defer fmt.Printf("%s merged or empty, but kept for ignored files. Run lanes to see them.\n", domain.Count(leftover, "lane"))
-	}
+	defer explainLeftovers(leftover, s.Rules.SaveUpTo)
 	if len(ready) == 0 {
 		fmt.Println("Nothing to clear.")
 		return nil
@@ -201,10 +228,14 @@ func clean(s *app.Service, lanes []domain.Lane, opt options) error {
 	}
 	var freed int64
 	failed := 0
-	for i, err := range s.Clean(ready) {
-		if err != nil {
+	for i, c := range s.Clean(ready) {
+		if c.Copy != "" {
+			fmt.Printf("  copied ignored files from %s to %s for %s\n",
+				filepath.Base(ready[i].Worktree.Path), tilde(c.Copy), days(s.Rules.SaveFor))
+		}
+		if c.Err != nil {
 			failed++
-			fmt.Printf("  kept %s: %v\n", tilde(ready[i].Worktree.Path), err)
+			fmt.Printf("  kept %s: %v\n", tilde(ready[i].Worktree.Path), c.Err)
 			continue
 		}
 		if sizes != nil {
@@ -224,6 +255,22 @@ func clean(s *app.Service, lanes []domain.Lane, opt options) error {
 		return fmt.Errorf("%s kept", domain.Count(failed, "lane"))
 	}
 	return nil
+}
+
+// explainLeftovers says what holds each finished lane back and what to do.
+func explainLeftovers(lanes []domain.Lane, limit int64) {
+	if len(lanes) == 0 {
+		return
+	}
+	why := "for their ignored files"
+	if limit > 0 {
+		why = fmt.Sprintf("for over %s of ignored files", human(limit/1024))
+	}
+	fmt.Printf("\n%s finished, but kept %s:\n", domain.Count(len(lanes), "lane"), why)
+	for _, l := range lanes {
+		fmt.Printf("  %s\n       %s\n", tilde(l.Worktree.Path), l.Note)
+	}
+	fmt.Println("If a folder there is safe to lose, add its name to \"disposable\" in ~/.config/lanes/config.json.")
 }
 
 func confirm(question string) bool {

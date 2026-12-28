@@ -32,7 +32,7 @@ const (
 	Dirty    State = "dirty"    // uncommitted changes
 	Unpushed State = "unpushed" // commits that are on no remote
 	Pushed   State = "pushed"   // pushed, but not known to be merged
-	Leftover State = "leftover" // done, but holds ignored files worth a look
+	Leftover State = "leftover" // done, but holds too many ignored files to copy aside
 	InUse    State = "in-use"   // locked, or a process is running inside
 	Unsure   State = "unsure"
 )
@@ -44,7 +44,7 @@ type Lane struct {
 	State     State
 	Note      string
 	Removable bool
-	Ignored   []string // ignored files a person might miss
+	Ignored   []string // ignored files a person might miss, copied aside before removal
 }
 
 // Within reports whether path is dir or somewhere below it.

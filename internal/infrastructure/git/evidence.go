@@ -73,6 +73,24 @@ func (e *evidence) WorthlessIgnored(path string) bool {
 	return e.worthless(path)
 }
 
+func (e *evidence) IgnoredBytes(path string, enough int64) (int64, error) {
+	var total int64
+	err := filepath.WalkDir(filepath.Join(e.tree.Path, path), func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if total += info.Size(); total > enough {
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return total, err
+}
+
 func (e *evidence) status(mode string) (changed, ignored []string, err error) {
 	out, err := run(e.tree.Path, "status", "--porcelain=v1", "-z", mode,
 		"--untracked-files=normal", "--ignore-submodules=none")

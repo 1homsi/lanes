@@ -176,6 +176,11 @@ func (Worktrees) Add(r domain.Repo, path, branch, from string, noFetch bool) (st
 	return strings.TrimPrefix(from, "refs/remotes/") + stale, err
 }
 
+// Refresh fetches the default branch, so a merge that just happened shows.
+func (Worktrees) Refresh(r domain.Repo) error {
+	return fetchDefault(r.Main, defaultBranch(r.Main))
+}
+
 // fetchDefault updates only the default branch: fetching every branch of a busy
 // repo can take minutes. Two fetches at once can both try to move the branch,
 // and git fails the loser even though the branch is now up to date, so a lost

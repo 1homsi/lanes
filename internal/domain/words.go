@@ -24,7 +24,8 @@ func ago(d time.Duration) string {
 	return Count(max(0, int(d.Minutes())), "minute")
 }
 
-func someOf(items []string) string {
+// SomeOf names up to three items and counts the rest.
+func SomeOf(items []string) string {
 	if len(items) <= 3 {
 		return strings.Join(items, ", ")
 	}
