@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -622,5 +623,100 @@ func TestReposUnderOutAndCoverageAreFound(t *testing.T) {
 		if !found[want] {
 			t.Errorf("missed repo %s; found=%v", want, found)
 		}
+	}
+}
+
+func TestMergedPRFollowedByOpenPRIsKept(t *testing.T) {
+	w := newWorld(t)
+	p := w.lane("x")
+	head := w.commit(p)
+	w.git(p, "push", "-q", "origin", "x")
+
+	w.prs = []domain.PullRequest{{Number: 1, State: domain.Merged, Head: head}}
+	before := w.want(p, domain.Finished, true)
+
+	// A second PR is opened from the exact same commit (e.g. merged to staging, then opened to main).
+	w.prs = []domain.PullRequest{
+		{Number: 1, State: domain.Merged, Head: head},
+		{Number: 2, State: domain.Open, Head: head},
+	}
+	w.want(p, domain.Review, false)
+	if err := w.remove(before); err == nil {
+		t.Fatal("clean removed a worktree with a newer open PR")
+	}
+	if !exists(p) {
+		t.Fatal("folder deleted")
+	}
+}
+
+type slowMachine struct {
+	app.Machine
+	done *atomic.Bool
+}
+
+func (m slowMachine) Running() []string {
+	time.Sleep(50 * time.Millisecond)
+	m.done.Store(true)
+	return m.Machine.Running()
+}
+
+type orderedWorktrees struct {
+	app.Worktrees
+	t    *testing.T
+	done *atomic.Bool
+}
+
+func (o orderedWorktrees) Evidence(lanes []domain.Lane) []domain.Evidence {
+	raw := o.Worktrees.Evidence(lanes)
+	wrapped := make([]domain.Evidence, len(raw))
+	for i, ev := range raw {
+		wrapped[i] = orderedEvidence{Evidence: ev, t: o.t, done: o.done}
+	}
+	return wrapped
+}
+
+type orderedEvidence struct {
+	domain.Evidence
+	t    *testing.T
+	done *atomic.Bool
+}
+
+func (e orderedEvidence) assertAfterRunning(method string) {
+	if !e.done.Load() {
+		e.t.Errorf("%s ran before Machine.Running() returned", method)
+	}
+}
+
+func (e orderedEvidence) HalfDone() (bool, error) {
+	e.assertAfterRunning("HalfDone")
+	return e.Evidence.HalfDone()
+}
+func (e orderedEvidence) ChangedFiles() ([]string, error) {
+	e.assertAfterRunning("ChangedFiles")
+	return e.Evidence.ChangedFiles()
+}
+func (e orderedEvidence) HiddenFile() (string, error) {
+	e.assertAfterRunning("HiddenFile")
+	return e.Evidence.HiddenFile()
+}
+func (e orderedEvidence) InDefaultBranch() (bool, error) {
+	e.assertAfterRunning("InDefaultBranch")
+	return e.Evidence.InDefaultBranch()
+}
+
+func TestRunningFinishesBeforeWorktreeChecks(t *testing.T) {
+	w := newWorld(t)
+	p := w.lane("x")
+	w.commit(p)
+	w.merge(p)
+
+	var done atomic.Bool
+	w.s.Machine = slowMachine{Machine: w, done: &done}
+	w.s.Worktrees = orderedWorktrees{Worktrees: w.s.Worktrees, t: t, done: &done}
+
+	l := w.want(p, domain.Finished, true)
+	done.Store(false)
+	if err := w.remove(l); err != nil {
+		t.Fatal(err)
 	}
 }

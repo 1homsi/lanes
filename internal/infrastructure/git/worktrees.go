@@ -107,17 +107,11 @@ func (t Worktrees) Evidence(lanes []domain.Lane) []domain.Evidence {
 		infos[m] = &loaded[i]
 	}
 	var ask []github.Branch
-	cached := map[github.Branch][]domain.PullRequest{}
 	for _, l := range lanes {
 		info := infos[l.Repo.Main]
 		if l.Worktree.Branch != "" && !l.Worktree.Locked && exists(l.Worktree.Path) &&
 			(info.baseOID == "" || l.Worktree.Head != info.baseOID) {
-			b := github.Branch{Remote: info.remote, Name: l.Worktree.Branch, Commit: l.Worktree.Head}
-			if prs, ok := github.CachedMerged(b); ok {
-				cached[b] = prs
-				continue
-			}
-			ask = append(ask, b)
+			ask = append(ask, github.Branch{Remote: info.remote, Name: l.Worktree.Branch, Commit: l.Worktree.Head})
 		}
 	}
 	answers := make(chan map[github.Branch]github.Answer, 1)
@@ -133,9 +127,6 @@ func (t Worktrees) Evidence(lanes []domain.Lane) []domain.Evidence {
 		info := infos[l.Repo.Main]
 		b := github.Branch{Remote: info.remote, Name: l.Worktree.Branch, Commit: l.Worktree.Head}
 		all[i] = &evidence{repo: l.Repo, tree: l.Worktree, info: info, prs: func() ([]domain.PullRequest, error) {
-			if prs, ok := cached[b]; ok {
-				return prs, nil
-			}
 			a, ok := wait()[b]
 			if !ok {
 				return nil, errors.New("not looked up")

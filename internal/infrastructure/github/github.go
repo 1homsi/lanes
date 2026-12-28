@@ -48,7 +48,7 @@ var ghToken = sync.OnceValue(func() string {
 			return tok
 		}
 	}
-	out, err := system.Run(5*time.Second, "", "gh", "auth", "token")
+	out, err := system.Run(5*time.Second, "", "gh", "auth", "token", "--hostname", "github.com")
 	if err != nil {
 		return ""
 	}
@@ -99,7 +99,6 @@ func postGraphQL(token, q string) (string, error) {
 // far longer than the lookup itself, so they share a few requests.
 func PullRequests(branches []Branch) map[Branch]Answer {
 	answers := make(map[Branch]Answer, len(branches))
-	cache := loadMergedCache()
 	var ask []Branch
 	for _, b := range branches {
 		if _, seen := answers[b]; seen {
@@ -107,10 +106,6 @@ func PullRequests(branches []Branch) map[Branch]Answer {
 		}
 		if !repoURL.MatchString(b.Remote) {
 			answers[b] = Answer{Err: errNotGitHub}
-			continue
-		}
-		if prs, ok := cache[cacheKey(b)]; ok {
-			answers[b] = Answer{PullRequests: prs}
 			continue
 		}
 		answers[b] = Answer{Err: errNoAnswer}
@@ -138,19 +133,10 @@ func PullRequests(branches []Branch) map[Branch]Answer {
 		}
 		replies[i] = parse(out, err, layout)
 	})
-	dirty := false
 	for i, batch := range batches {
 		for j, b := range batch {
-			ans := replies[i][j]
-			answers[b] = ans
-			if cache != nil && isCacheableMerged(ans) {
-				cache[cacheKey(b)] = ans.PullRequests
-				dirty = true
-			}
+			answers[b] = replies[i][j]
 		}
-	}
-	if dirty {
-		saveMergedCache(cache)
 	}
 	return answers
 }

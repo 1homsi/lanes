@@ -76,21 +76,3 @@ func TestParseFindsPullRequestsByCommit(t *testing.T) {
 		}
 	}
 }
-
-func TestMergedCacheEligibility(t *testing.T) {
-	if !isCacheableMerged(Answer{PullRequests: []domain.PullRequest{{Number: 1, State: domain.Merged, Head: "abc"}}}) {
-		t.Error("merged PR should be cacheable")
-	}
-	if isCacheableMerged(Answer{PullRequests: []domain.PullRequest{{Number: 1, State: domain.Merged}, {Number: 2, State: domain.Open}}}) {
-		t.Error("open PR must not be cached")
-	}
-	if isCacheableMerged(Answer{PullRequests: []domain.PullRequest{{Number: 1, State: domain.Closed}}}) {
-		t.Error("closed PR must not be cached")
-	}
-	if isCacheableMerged(Answer{}) {
-		t.Error("empty PR list must not be cached")
-	}
-	if isCacheableMerged(Answer{Err: errors.New("boom"), PullRequests: []domain.PullRequest{{Number: 1, State: domain.Merged}}}) {
-		t.Error("error answer must not be cached")
-	}
-}

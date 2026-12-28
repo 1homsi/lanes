@@ -3,7 +3,6 @@ package app
 import (
 	"errors"
 	"fmt"
-	"sync"
 
 	"github.com/1homsi/lanes/internal/domain"
 	"github.com/1homsi/lanes/internal/parallel"
@@ -31,13 +30,13 @@ func (s *Service) List(scope Scope) (lanes []domain.Lane, orphans []string, err 
 	if len(lanes) == 0 {
 		return lanes, orphans, nil
 	}
-	runningCh := make(chan []string, 1)
-	go func() { runningCh <- s.Machine.Running() }()
-	loadRunning := sync.OnceValue(func() []string { return <-runningCh })
-	defer loadRunning()
-
-	at := domain.Moment{Now: s.Now(), LoadRunning: loadRunning}
+	// Run process scanning concurrently with main-repo metadata and GitHub
+	// lookups, but wait for it to finish before any git command runs inside a
+	// worktree so lsof cannot observe our own git subprocesses.
+	momentCh := make(chan domain.Moment, 1)
+	go func() { momentCh <- s.moment() }()
 	evidence := s.Worktrees.Evidence(lanes)
+	at := <-momentCh
 	parallel.Do(len(lanes), 16, func(i int) {
 		lanes[i] = s.Rules.Judge(lanes[i].Repo, lanes[i].Worktree, evidence[i], at)
 	})

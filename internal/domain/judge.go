@@ -26,43 +26,13 @@ type Moment struct {
 	// Running lists the folders and files running programs were started in and
 	// from; nil if unknown.
 	Running []string
-	// LoadRunning, when set, lazily supplies Running so process scanning can
-	// overlap with git checks.
-	LoadRunning func() []string
-}
-
-func (m Moment) running() []string {
-	if m.LoadRunning != nil {
-		return m.LoadRunning()
-	}
-	return m.Running
 }
 
 // Judge decides what state a worktree is in. Checks run from "someone is using
 // this" to "this is done", and the first one that applies wins.
 func (r Rules) Judge(repo Repo, w Worktree, ev Evidence, at Moment) Lane {
 	c := &hearing{rules: r, ev: ev, at: at, lane: Lane{Repo: repo, Worktree: w}}
-	if c.gone() {
-		return c.lane
-	}
-	// When LoadRunning is set, run unsaved() while lsof finishes in the
-	// background, then still give inUse() higher precedence.
-	if at.LoadRunning != nil {
-		dirty := c.unsaved()
-		dirtyState, dirtyNote := c.lane.State, c.lane.Note
-		if c.inUse() {
-			return c.lane
-		}
-		if dirty {
-			c.lane.State, c.lane.Note = dirtyState, dirtyNote
-			return c.lane
-		}
-	} else {
-		if c.inUse() || c.unsaved() {
-			return c.lane
-		}
-	}
-	for _, check := range []func() bool{c.done, c.reviewed} {
+	for _, check := range []func() bool{c.gone, c.inUse, c.unsaved, c.done, c.reviewed} {
 		if check() {
 			return c.lane
 		}
@@ -118,11 +88,10 @@ func (c *hearing) gone() bool {
 
 func (c *hearing) inUse() bool {
 	path := c.lane.Worktree.Path
-	running := c.at.running()
-	if running == nil {
+	if c.at.Running == nil {
 		return c.verdict(Unsure, "couldn't tell whether anything is running here")
 	}
-	for _, dir := range running {
+	for _, dir := range c.at.Running {
 		if Within(dir, path) {
 			return c.verdict(InUse, "a program is running here")
 		}
