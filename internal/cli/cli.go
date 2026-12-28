@@ -29,6 +29,7 @@ or use --all for every repo.
 Options
   list:   --size  measure disk use (slower)     --json  for scripts
   new:    --from <ref>  start somewhere other than the default branch
+          --no-fetch    skip fetching from origin
   clean:  --dry-run  only show what would go    --yes   don't ask
 
 clean never touches uncommitted changes, unpushed commits, open pull requests or
@@ -50,8 +51,8 @@ func currentVersion() string {
 }
 
 type options struct {
-	size, json, all, yes, dryRun, builds bool
-	from                                 string
+	size, json, all, yes, dryRun, builds, noFetch bool
+	from                                          string
 }
 
 // Run runs one command. The application is only built once the arguments make
@@ -131,6 +132,7 @@ func parse(cmd string, args []string) (opt options, words []string, err error) {
 		fl.BoolVar(&opt.builds, "builds", false, "")
 	case "new":
 		fl.StringVar(&opt.from, "from", "", "")
+		fl.BoolVar(&opt.noFetch, "no-fetch", false, "")
 	}
 	// The flag package stops at the first plain word; allow flags after it too.
 	for {
@@ -159,7 +161,7 @@ func create(s *app.Service, words []string, opt options, here string) error {
 	if len(words) == 2 {
 		repo, name = words[0], words[1]
 	}
-	made, err := s.Create(repo, name, opt.from, here)
+	made, err := s.Create(repo, name, opt.from, here, opt.noFetch)
 	if err != nil {
 		return err
 	}
@@ -185,7 +187,10 @@ func clean(s *app.Service, lanes []domain.Lane, opt options) error {
 		fmt.Println("Nothing to clear.")
 		return nil
 	}
-	sizes := s.Measure(ready)
+	var sizes []int64
+	if !opt.yes || opt.dryRun {
+		sizes = s.Measure(ready)
+	}
 	show(ready, sizes, nil)
 	if opt.dryRun {
 		return nil
@@ -202,13 +207,19 @@ func clean(s *app.Service, lanes []domain.Lane, opt options) error {
 			fmt.Printf("  kept %s: %v\n", tilde(ready[i].Worktree.Path), err)
 			continue
 		}
-		freed += sizes[i]
+		if sizes != nil {
+			freed += sizes[i]
+		}
 	}
 	cheer := "🎳 Strike!"
 	if failed > 0 {
 		cheer = "🎳 Spare."
 	}
-	fmt.Printf("%s %s cleared, up to %s back\n", cheer, domain.Count(len(ready)-failed, "lane"), human(freed))
+	if sizes != nil {
+		fmt.Printf("%s %s cleared, up to %s back\n", cheer, domain.Count(len(ready)-failed, "lane"), human(freed))
+	} else {
+		fmt.Printf("%s %s cleared\n", cheer, domain.Count(len(ready)-failed, "lane"))
+	}
 	if failed > 0 {
 		return fmt.Errorf("%s kept", domain.Count(failed, "lane"))
 	}

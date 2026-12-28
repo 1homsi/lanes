@@ -6,6 +6,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/1homsi/lanes/internal/domain"
 )
@@ -91,8 +92,13 @@ func showJSON(lanes []domain.Lane, sizes []int64, orphans []string) error {
 	return enc.Encode(map[string]any{"lanes": rows, "orphans": orphans})
 }
 
+var homeDir = sync.OnceValue(func() string {
+	home, _ := os.UserHomeDir()
+	return home
+})
+
 func tilde(p string) string {
-	if home, err := os.UserHomeDir(); err == nil && domain.Within(p, home) {
+	if home := homeDir(); home != "" && domain.Within(p, home) {
 		return "~" + strings.TrimPrefix(p, home)
 	}
 	return p

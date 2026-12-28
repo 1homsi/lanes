@@ -17,6 +17,7 @@ type evidence struct {
 	repo domain.Repo
 	tree domain.Worktree
 	prs  func() ([]domain.PullRequest, error)
+	info *repoInfo
 	dir  string
 }
 
@@ -24,6 +25,10 @@ type evidence struct {
 func (e *evidence) gitDir() (string, error) {
 	if e.dir != "" {
 		return e.dir, nil
+	}
+	if dir, ok := readGitDirFile(filepath.Join(e.tree.Path, ".git"), e.tree.Path); ok {
+		e.dir = dir
+		return dir, nil
 	}
 	dir, err := line(e.tree.Path, "rev-parse", "--absolute-git-dir")
 	if err == nil {
@@ -59,13 +64,13 @@ func (e *evidence) ChangedFiles() ([]string, error) {
 	return changed, err
 }
 
-func (e *evidence) IgnoredFiles() ([]domain.IgnoredFile, error) {
+func (e *evidence) IgnoredFiles() ([]string, error) {
 	_, paths, err := e.status("--ignored=traditional")
-	ignored := make([]domain.IgnoredFile, len(paths))
-	for i, p := range paths {
-		ignored[i] = domain.IgnoredFile{Path: p, Worthless: e.worthless(p)}
-	}
-	return ignored, err
+	return paths, err
+}
+
+func (e *evidence) WorthlessIgnored(path string) bool {
+	return e.worthless(path)
 }
 
 func (e *evidence) status(mode string) (changed, ignored []string, err error) {
@@ -103,8 +108,13 @@ func (e *evidence) worthless(path string) bool {
 	case info.IsDir():
 		return !hasFiles(full)
 	case info.Mode().IsRegular() && info.Size() <= 1<<20:
+		mainPath := filepath.Join(e.repo.Main, path)
+		mainInfo, err := os.Stat(mainPath)
+		if err != nil || !mainInfo.Mode().IsRegular() || mainInfo.Size() != info.Size() {
+			return false
+		}
 		mine, err1 := os.ReadFile(full)
-		theirs, err2 := os.ReadFile(filepath.Join(e.repo.Main, path))
+		theirs, err2 := os.ReadFile(mainPath)
 		return err1 == nil && err2 == nil && bytes.Equal(mine, theirs)
 	}
 	return false
@@ -128,6 +138,11 @@ func hasFiles(dir string) bool {
 // HiddenFile finds a file marked assume-unchanged or skip-worktree. Sparse
 // checkouts mark absent files the same way, and those are fine.
 func (e *evidence) HiddenFile() (string, error) {
+	if dir, err := e.gitDir(); err == nil {
+		if hidden, ok := hiddenFileFromIndex(filepath.Join(dir, "index"), e.tree.Path); ok {
+			return hidden, nil
+		}
+	}
 	out, err := run(e.tree.Path, "ls-files", "-v", "-z")
 	if err != nil {
 		return "", err
@@ -166,7 +181,15 @@ func (e *evidence) LastUsed() (time.Time, error) {
 }
 
 func (e *evidence) InDefaultBranch() (bool, error) {
-	base := defaultBranch(e.tree.Path)
+	var base string
+	if e.info != nil {
+		if e.info.baseOID != "" && e.tree.Head == e.info.baseOID {
+			return true, nil
+		}
+		base = e.info.baseRef
+	} else {
+		base = defaultBranch(e.tree.Path)
+	}
 	if base == "" {
 		return false, nil
 	}
@@ -174,21 +197,45 @@ func (e *evidence) InDefaultBranch() (bool, error) {
 }
 
 func (e *evidence) CommittedHere() (bool, error) {
+	if dir, err := e.gitDir(); err == nil {
+		if data, err := os.ReadFile(filepath.Join(dir, "logs", "HEAD")); err == nil {
+			for entry := range strings.SplitSeq(string(data), "\n") {
+				_, msg, ok := strings.Cut(entry, "\t")
+				if !ok {
+					continue
+				}
+				if hasCommitVerb(msg) {
+					return true, nil
+				}
+			}
+			return false, nil
+		}
+	}
 	out, err := run(e.tree.Path, "log", "-g", "--format=%gs", "HEAD")
 	if err != nil {
 		return false, err
 	}
 	for entry := range strings.SplitSeq(out, "\n") {
-		for _, verb := range []string{"commit", "cherry-pick", "am:", "revert"} {
-			if strings.HasPrefix(entry, verb) {
-				return true, nil
-			}
+		if hasCommitVerb(entry) {
+			return true, nil
 		}
 	}
 	return false, nil
 }
 
+func hasCommitVerb(entry string) bool {
+	for _, verb := range []string{"commit", "cherry-pick", "am:", "revert"} {
+		if strings.HasPrefix(entry, verb) {
+			return true
+		}
+	}
+	return false
+}
+
 func (e *evidence) UnpushedCommits() (int, error) {
+	if e.info != nil && e.info.remoteOIDs[e.tree.Head] {
+		return 0, nil
+	}
 	return count(e.tree.Path, e.tree.Head, "--not", "--remotes")
 }
 
@@ -201,8 +248,11 @@ func (e *evidence) StrandedCommits() (int, error) {
 }
 
 func (e *evidence) HeadStranded() (bool, error) {
-	n, err := count(e.repo.Main, e.tree.Head, "--not", "--branches", "--remotes", "--tags")
-	return n > 0, err
+	if e.info != nil && e.info.allRefOIDs[e.tree.Head] {
+		return false, nil
+	}
+	out, err := line(e.repo.Main, "rev-list", "--max-count=1", e.tree.Head, "--not", "--branches", "--remotes", "--tags")
+	return out != "", err
 }
 
 func (e *evidence) PullRequests() ([]domain.PullRequest, error) {

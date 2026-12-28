@@ -27,8 +27,16 @@ func (s *Service) List(scope Scope) (lanes []domain.Lane, orphans []string, err 
 			lanes = append(lanes, domain.Lane{Repo: r, Worktree: w})
 		}
 	}
-	at := s.moment()
+	if len(lanes) == 0 {
+		return lanes, orphans, nil
+	}
+	// Run process scanning concurrently with main-repo metadata and GitHub
+	// lookups, but wait for it to finish before any git command runs inside a
+	// worktree so lsof cannot observe our own git subprocesses.
+	momentCh := make(chan domain.Moment, 1)
+	go func() { momentCh <- s.moment() }()
 	evidence := s.Worktrees.Evidence(lanes)
+	at := <-momentCh
 	parallel.Do(len(lanes), 16, func(i int) {
 		lanes[i] = s.Rules.Judge(lanes[i].Repo, lanes[i].Worktree, evidence[i], at)
 	})
@@ -36,53 +44,21 @@ func (s *Service) List(scope Scope) (lanes []domain.Lane, orphans []string, err 
 }
 
 func (s *Service) reposIn(scope Scope) ([]domain.Repo, []string, error) {
-	repos, orphans := s.Repos.All()
 	switch {
+	case scope.All:
+		repos, orphans := s.Repos.All()
+		return repos, orphans, nil
 	case scope.Repo != "":
-		repos, orphans = named(repos, scope.Repo), nil
+		repos := s.Repos.Named(scope.Repo)
 		if len(repos) == 0 {
 			return nil, nil, fmt.Errorf("no repo called %q", scope.Repo)
 		}
-	case !scope.All:
-		repos, orphans = s.nearby(repos, orphans, scope.Here)
+		return repos, nil, nil
+	default:
+		repos, orphans := s.Repos.Under(scope.Here)
 		if len(repos) == 0 {
 			return nil, nil, errors.New("no repos in this folder, try --all")
 		}
+		return repos, orphans, nil
 	}
-	return repos, orphans, nil
-}
-
-func named(repos []domain.Repo, name string) []domain.Repo {
-	var found []domain.Repo
-	for _, r := range repos {
-		if r.Name == name {
-			found = append(found, r)
-		}
-	}
-	return found
-}
-
-// nearby keeps the repository that here belongs to, plus any below it. A repo's
-// worktrees come along wherever they are on disk.
-func (s *Service) nearby(repos []domain.Repo, orphans []string, here string) ([]domain.Repo, []string) {
-	current, err := s.Repos.At(here)
-	inRepo, listed := err == nil, false
-	var near []domain.Repo
-	for _, r := range repos {
-		isCurrent := inRepo && r.Main == current.Main
-		listed = listed || isCurrent
-		if isCurrent || domain.Within(r.Main, here) {
-			near = append(near, r)
-		}
-	}
-	if inRepo && !listed {
-		near = append(near, current) // outside the scan folders
-	}
-	var left []string
-	for _, o := range orphans {
-		if domain.Within(o, here) || (inRepo && domain.Within(o, current.Main)) {
-			left = append(left, o)
-		}
-	}
-	return near, left
 }

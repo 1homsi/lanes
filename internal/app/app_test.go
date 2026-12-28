@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -118,7 +119,7 @@ func write(t *testing.T, path, text string) {
 
 func (w *world) lane(name string) string {
 	w.t.Helper()
-	made, err := w.s.Create("app", name, "", "/")
+	made, err := w.s.Create("app", name, "", "/", false)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -416,14 +417,14 @@ func TestCreate(t *testing.T) {
 		t.Fatal(b)
 	}
 	for _, bad := range []string{"old", "../../escape", "-x", ""} {
-		if _, err := w.s.Create("app", bad, "", "/"); err == nil {
+		if _, err := w.s.Create("app", bad, "", "/", false); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
 	}
-	if _, err := w.s.Create("", "here", "", filepath.Join(w.s.Root, "app", "old")); err != nil {
+	if _, err := w.s.Create("", "here", "", filepath.Join(w.s.Root, "app", "old"), false); err != nil {
 		t.Errorf("from inside a lane: %v", err)
 	}
-	if _, err := w.s.Create("", "nowhere", "", "/"); err == nil {
+	if _, err := w.s.Create("", "nowhere", "", "/", false); err == nil {
 		t.Error("made a lane without a repo")
 	}
 }
@@ -453,7 +454,7 @@ func TestCreateWhileOthersFetch(t *testing.T) {
 				_, _ = system.Run(time.Minute, w.main, "git", "fetch", "-q", "origin")
 			})
 			wg.Go(func() {
-				made, err := w.s.Create("app", fmt.Sprintf("r%d-%d", round, i), "", "/")
+				made, err := w.s.Create("app", fmt.Sprintf("r%d-%d", round, i), "", "/", false)
 				if err != nil {
 					t.Errorf("round %d: %v", round, err)
 					return
@@ -482,7 +483,7 @@ func TestCreateFetchesOnlyTheDefaultBranch(t *testing.T) {
 func TestCreateSaysWhyFetchingFailed(t *testing.T) {
 	w := newWorld(t)
 	w.git(w.main, "remote", "set-url", "origin", "/no/such/remote")
-	made, err := w.s.Create("app", "x", "", "/")
+	made, err := w.s.Create("app", "x", "", "/", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -498,11 +499,224 @@ func TestCreateRetriesALostRace(t *testing.T) {
 	lock := filepath.Join(w.main, ".git", "refs", "remotes", "origin", "main.lock")
 	write(t, lock, "")
 	time.AfterFunc(600*time.Millisecond, func() { os.Remove(lock) })
-	made, err := w.s.Create("app", "x", "", "/")
+	made, err := w.s.Create("app", "x", "", "/", false)
 	if err != nil || made.Start != "origin/main" {
 		t.Fatalf("%+v, %v", made, err)
 	}
 	if w.git(made.Path, "rev-parse", "HEAD") != head {
 		t.Fatal("not on the newest commit")
+	}
+}
+
+func TestCreateNoFetchSkipsRemote(t *testing.T) {
+	w := newWorld(t)
+	before := w.git(w.main, "rev-parse", "origin/main")
+	w.upstream(0)
+	made, err := w.s.Create("app", "offline", "", "/", true)
+	if err != nil || made.Start != "origin/main" {
+		t.Fatalf("%+v, %v", made, err)
+	}
+	if got := w.git(made.Path, "rev-parse", "HEAD"); got != before {
+		t.Fatalf("got %s, want pre-fetch commit %s", got, before)
+	}
+}
+
+func TestCleanMultipleLanesInSameRepo(t *testing.T) {
+	w := newWorld(t)
+	p1 := w.lane("one")
+	p2 := w.lane("two")
+	w.commit(p1)
+	w.merge(p1)
+	l1 := w.want(p1, domain.Finished, true)
+	l2 := w.want(p2, domain.Empty, true)
+	for i, err := range w.s.Clean([]domain.Lane{l1, l2}) {
+		if err != nil {
+			t.Fatalf("lane %d: %v", i, err)
+		}
+	}
+	if exists(p1) || exists(p2) {
+		t.Fatal("folders still there")
+	}
+}
+
+func TestUnderFindsNestedReposInScannedRepoSubfolder(t *testing.T) {
+	w := newWorld(t)
+	// The scan folder w.dev is itself a git repo, and holds a nested repo below a subfolder.
+	w.git(w.dev, "init", "-q")
+	child := filepath.Join(w.dev, "group", "child")
+	w.git(w.dev, "init", "-q", child)
+	w.commit(child)
+	wt := child + "-wt"
+	w.git(child, "worktree", "add", "-q", "-b", "wt", wt)
+
+	lanes, _, err := w.s.List(app.Scope{Here: filepath.Join(w.dev, "group")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lanes) != 1 || lanes[0].Worktree.Path != wt {
+		t.Fatalf("got %+v, want 1 lane at %s", lanes, wt)
+	}
+}
+
+func TestUnderRespectsConfiguredScanFolders(t *testing.T) {
+	w := newWorld(t)
+	parent := filepath.Dir(w.dev)
+
+	// Unscanned folder holding a repo must not be picked up when running outside a repo.
+	unscanned := filepath.Join(parent, "unscanned")
+	repoInUnscanned := filepath.Join(unscanned, "secret")
+	w.git(parent, "init", "-q", repoInUnscanned)
+	w.commit(repoInUnscanned)
+	w.git(repoInUnscanned, "worktree", "add", "-q", "-b", "y", repoInUnscanned+"-y")
+
+	if lanes, _, err := w.s.List(app.Scope{Here: unscanned}); err == nil || len(lanes) != 0 {
+		t.Fatalf("unscanned folder: got %+v, %v; want error", lanes, err)
+	}
+
+	// Scan folder with a hidden component (like ~/.agents) must be found from its parent.
+	hiddenScan := filepath.Join(parent, ".agents")
+	hiddenRepo := filepath.Join(hiddenScan, "agent-repo")
+	w.git(parent, "init", "-q", hiddenRepo)
+	w.commit(hiddenRepo)
+	hiddenWT := hiddenRepo + "-wt"
+	w.git(hiddenRepo, "worktree", "add", "-q", "-b", "wt", hiddenWT)
+
+	w.s.Repos = git.Repos{Scan: []string{w.s.Root, w.dev, hiddenScan}}
+	lanes, _, err := w.s.List(app.Scope{Here: parent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundHidden, foundUnscanned := false, false
+	for _, l := range lanes {
+		if l.Worktree.Path == hiddenWT {
+			foundHidden = true
+		}
+		if l.Repo.Name == "secret" {
+			foundUnscanned = true
+		}
+	}
+	if !foundHidden {
+		t.Fatalf("missed repo under hidden scan folder %s; lanes=%+v", hiddenScan, lanes)
+	}
+	if foundUnscanned {
+		t.Fatalf("picked up unscanned repo from parent; lanes=%+v", lanes)
+	}
+}
+
+func TestReposUnderOutAndCoverageAreFound(t *testing.T) {
+	w := newWorld(t)
+	for _, folder := range []string{"out", "coverage"} {
+		repo := filepath.Join(w.dev, folder, "proj-"+folder)
+		w.git(w.dev, "init", "-q", repo)
+		w.commit(repo)
+		w.git(repo, "worktree", "add", "-q", "-b", "wt", repo+"-wt")
+	}
+	lanes, _, err := w.s.List(app.Scope{All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, l := range lanes {
+		found[l.Repo.Name] = true
+	}
+	for _, want := range []string{"proj-out", "proj-coverage"} {
+		if !found[want] {
+			t.Errorf("missed repo %s; found=%v", want, found)
+		}
+	}
+}
+
+func TestMergedPRFollowedByOpenPRIsKept(t *testing.T) {
+	w := newWorld(t)
+	p := w.lane("x")
+	head := w.commit(p)
+	w.git(p, "push", "-q", "origin", "x")
+
+	w.prs = []domain.PullRequest{{Number: 1, State: domain.Merged, Head: head}}
+	before := w.want(p, domain.Finished, true)
+
+	// A second PR is opened from the exact same commit (e.g. merged to staging, then opened to main).
+	w.prs = []domain.PullRequest{
+		{Number: 1, State: domain.Merged, Head: head},
+		{Number: 2, State: domain.Open, Head: head},
+	}
+	w.want(p, domain.Review, false)
+	if err := w.remove(before); err == nil {
+		t.Fatal("clean removed a worktree with a newer open PR")
+	}
+	if !exists(p) {
+		t.Fatal("folder deleted")
+	}
+}
+
+type slowMachine struct {
+	app.Machine
+	done *atomic.Bool
+}
+
+func (m slowMachine) Running() []string {
+	time.Sleep(50 * time.Millisecond)
+	m.done.Store(true)
+	return m.Machine.Running()
+}
+
+type orderedWorktrees struct {
+	app.Worktrees
+	t    *testing.T
+	done *atomic.Bool
+}
+
+func (o orderedWorktrees) Evidence(lanes []domain.Lane) []domain.Evidence {
+	raw := o.Worktrees.Evidence(lanes)
+	wrapped := make([]domain.Evidence, len(raw))
+	for i, ev := range raw {
+		wrapped[i] = orderedEvidence{Evidence: ev, t: o.t, done: o.done}
+	}
+	return wrapped
+}
+
+type orderedEvidence struct {
+	domain.Evidence
+	t    *testing.T
+	done *atomic.Bool
+}
+
+func (e orderedEvidence) assertAfterRunning(method string) {
+	if !e.done.Load() {
+		e.t.Errorf("%s ran before Machine.Running() returned", method)
+	}
+}
+
+func (e orderedEvidence) HalfDone() (bool, error) {
+	e.assertAfterRunning("HalfDone")
+	return e.Evidence.HalfDone()
+}
+func (e orderedEvidence) ChangedFiles() ([]string, error) {
+	e.assertAfterRunning("ChangedFiles")
+	return e.Evidence.ChangedFiles()
+}
+func (e orderedEvidence) HiddenFile() (string, error) {
+	e.assertAfterRunning("HiddenFile")
+	return e.Evidence.HiddenFile()
+}
+func (e orderedEvidence) InDefaultBranch() (bool, error) {
+	e.assertAfterRunning("InDefaultBranch")
+	return e.Evidence.InDefaultBranch()
+}
+
+func TestRunningFinishesBeforeWorktreeChecks(t *testing.T) {
+	w := newWorld(t)
+	p := w.lane("x")
+	w.commit(p)
+	w.merge(p)
+
+	var done atomic.Bool
+	w.s.Machine = slowMachine{Machine: w, done: &done}
+	w.s.Worktrees = orderedWorktrees{Worktrees: w.s.Worktrees, t: t, done: &done}
+
+	l := w.want(p, domain.Finished, true)
+	done.Store(false)
+	if err := w.remove(l); err != nil {
+		t.Fatal(err)
 	}
 }

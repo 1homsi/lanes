@@ -13,11 +13,33 @@ import (
 // Minutes may have passed since they were listed, so each is judged again from
 // scratch with new evidence.
 func (s *Service) Clean(lanes []domain.Lane) []error {
-	at := s.moment()
+	if len(lanes) == 0 {
+		return nil
+	}
+	momentCh := make(chan domain.Moment, 1)
+	go func() { momentCh <- s.moment() }()
+
+	// Reread each unique repository once rather than once per lane.
+	var mains []string
+	seen := make(map[string]int)
+	for _, l := range lanes {
+		if _, ok := seen[l.Repo.Main]; !ok {
+			seen[l.Repo.Main] = len(mains)
+			mains = append(mains, l.Repo.Main)
+		}
+	}
+	repos := make([]domain.Repo, len(mains))
+	repoErrs := make([]error, len(mains))
+	parallel.Do(len(mains), 8, func(i int) { repos[i], repoErrs[i] = s.Repos.At(mains[i]) })
+
 	errs := make([]error, len(lanes))
 	fresh := make([]domain.Lane, len(lanes))
-	parallel.Do(len(lanes), 8, func(i int) { fresh[i], errs[i] = s.reread(lanes[i]) })
+	for i, l := range lanes {
+		idx := seen[l.Repo.Main]
+		fresh[i], errs[i] = matchWorktree(l, repos[idx], repoErrs[idx])
+	}
 	evidence := s.Worktrees.Evidence(fresh)
+	at := <-momentCh
 	parallel.Do(len(lanes), 4, func(i int) {
 		if errs[i] == nil {
 			errs[i] = s.remove(fresh[i], evidence[i], at)
@@ -26,8 +48,7 @@ func (s *Service) Clean(lanes []domain.Lane) []error {
 	return errs
 }
 
-func (s *Service) reread(l domain.Lane) (domain.Lane, error) {
-	repo, err := s.Repos.At(l.Repo.Main)
+func matchWorktree(l domain.Lane, repo domain.Repo, err error) (domain.Lane, error) {
 	if err != nil {
 		return l, err
 	}

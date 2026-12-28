@@ -206,7 +206,7 @@ func (c *hearing) clear(s State, note string, quiet time.Duration) bool {
 	if err != nil {
 		return c.unsure("for ignored files", err)
 	}
-	if c.lane.Ignored = c.rules.keepsakes(ignored); len(c.lane.Ignored) > 0 {
+	if c.lane.Ignored = c.rules.keepsakes(ignored, c.ev.WorthlessIgnored); len(c.lane.Ignored) > 0 {
 		return c.verdict(Leftover, "%s, but has ignored files: %s", note, someOf(c.lane.Ignored))
 	}
 	used, err := c.ev.LastUsed()

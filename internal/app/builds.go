@@ -45,9 +45,14 @@ func (s *Service) Builds(scope Scope) (idle, kept []domain.Build, failed []error
 			builds = append(builds, domain.Build{Repo: c.Repo, Checkout: c.Checkout, Path: p})
 		}
 	}
+	if len(builds) == 0 {
+		return nil, nil, failed, nil
+	}
+	momentCh := make(chan domain.Moment, 1)
+	go func() { momentCh <- s.moment() }()
 	errs = make([]error, len(builds))
 	parallel.Do(len(builds), 6, func(i int) { builds[i], errs[i] = s.readBuild(builds[i]) })
-	at := s.moment()
+	at := <-momentCh
 	for i, b := range builds {
 		if errs[i] != nil {
 			failed = append(failed, fmt.Errorf("%s: %w", b.Path, errs[i]))

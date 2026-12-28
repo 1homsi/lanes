@@ -15,7 +15,8 @@ type fake struct {
 	missing, halfDone, submodules, unmerged, noCommits, headStranded, partOf bool
 
 	changed            []string
-	ignored            []IgnoredFile
+	ignored            []string
+	worthless          map[string]bool
 	hidden             string
 	used               time.Time
 	unpushed, stranded int
@@ -32,7 +33,8 @@ func (f *fake) err(q string) error {
 func (f *fake) FolderExists() (bool, error)          { return !f.missing, f.err("folder") }
 func (f *fake) HalfDone() (bool, error)              { return f.halfDone, f.err("halfdone") }
 func (f *fake) ChangedFiles() ([]string, error)      { return f.changed, f.err("changed") }
-func (f *fake) IgnoredFiles() ([]IgnoredFile, error) { return f.ignored, f.err("ignored") }
+func (f *fake) IgnoredFiles() ([]string, error)      { return f.ignored, f.err("ignored") }
+func (f *fake) WorthlessIgnored(path string) bool    { return f.worthless[path] }
 func (f *fake) HiddenFile() (string, error)          { return f.hidden, f.err("hidden") }
 func (f *fake) HasSubmodules() (bool, error)         { return f.submodules, f.err("submodules") }
 func (f *fake) LastUsed() (time.Time, error)         { return f.used, f.err("used") }
@@ -70,14 +72,14 @@ func TestJudge(t *testing.T) {
 		{"changed file", func(x in) { x.ev.changed = []string{"a"} }, Dirty, false},
 		{"hidden edit", func(x in) { x.ev.hidden = "a" }, Unsure, false},
 		{"submodules", func(x in) { x.ev.submodules = true }, Unsure, false},
-		{"ignored .env", func(x in) { x.ev.ignored = []IgnoredFile{{Path: ".env"}} }, Leftover, false},
-		{"ignored copy", func(x in) { x.ev.ignored = []IgnoredFile{{Path: ".env", Worthless: true}} }, Finished, true},
-		{"ignored build output", func(x in) { x.ev.ignored = []IgnoredFile{{Path: "web/node_modules/"}} }, Finished, true},
+		{"ignored .env", func(x in) { x.ev.ignored = []string{".env"} }, Leftover, false},
+		{"ignored copy", func(x in) { x.ev.ignored, x.ev.worthless = []string{".env"}, map[string]bool{".env": true} }, Finished, true},
+		{"ignored build output", func(x in) { x.ev.ignored = []string{"web/node_modules/"} }, Finished, true},
 		{"used an hour ago", func(x in) { x.ev.used = now.Add(-time.Hour) }, Finished, false},
 		{"used in the future", func(x in) { x.ev.used = now.Add(time.Hour) }, Finished, false},
 		{"new", func(x in) { x.ev.noCommits, x.ev.used = true, now.Add(-24*time.Hour) }, Empty, false},
 		{"abandoned", func(x in) { x.ev.noCommits = true }, Empty, true},
-		{"abandoned with .env", func(x in) { x.ev.noCommits, x.ev.ignored = true, []IgnoredFile{{Path: ".env"}} }, Leftover, false},
+		{"abandoned with .env", func(x in) { x.ev.noCommits, x.ev.ignored = true, []string{".env"} }, Leftover, false},
 		{"detached, commits left behind", func(x in) { detached(x); x.ev.stranded = 1 }, Unpushed, false},
 
 		{"missing", func(x in) { x.ev.missing = true }, Gone, true},
@@ -134,5 +136,20 @@ func TestDisposable(t *testing.T) {
 		if got := r.disposable(p); got != want {
 			t.Errorf("%s: got %v", p, got)
 		}
+	}
+}
+
+func TestKeepsakesSkipsWorthlessForDisposable(t *testing.T) {
+	r := Rules{Disposable: []string{"gen"}}
+	var checked []string
+	keep := r.keepsakes([]string{"node_modules/", "gen/a.go", "debug.log", ".env"}, func(p string) bool {
+		checked = append(checked, p)
+		return false
+	})
+	if len(checked) != 1 || checked[0] != ".env" {
+		t.Fatalf("worthless checked %v, want [.env]", checked)
+	}
+	if len(keep) != 1 || keep[0] != ".env" {
+		t.Fatalf("keepsakes = %v, want [.env]", keep)
 	}
 }

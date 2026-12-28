@@ -49,20 +49,6 @@ func environ() []string {
 // Machine implements app.Machine.
 type Machine struct{}
 
-// Running lists the working folder of every process we can see, and the program
-// it runs. lsof exits
-// non-zero when it can't read some of them, so only its output counts.
-func (Machine) Running() []string {
-	out, _ := Run(20*time.Second, "", "lsof", "-w", "-d", "cwd,txt", "-Fn")
-	var dirs []string
-	for line := range strings.SplitSeq(out, "\n") {
-		if dir, ok := strings.CutPrefix(line, "n/"); ok {
-			dirs = append(dirs, "/"+dir)
-		}
-	}
-	return dirs
-}
-
 // DiskUseKB returns 0 when it can't tell.
 func (Machine) DiskUseKB(path string) int64 {
 	out, _ := Run(2*time.Minute, "", "du", "-sk", path)
