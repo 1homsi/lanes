@@ -33,8 +33,8 @@ func (f *fake) err(q string) error {
 func (f *fake) FolderExists() (bool, error)          { return !f.missing, f.err("folder") }
 func (f *fake) HalfDone() (bool, error)              { return f.halfDone, f.err("halfdone") }
 func (f *fake) ChangedFiles() ([]string, error)      { return f.changed, f.err("changed") }
-func (f *fake) IgnoredFiles() ([]string, error)    { return f.ignored, f.err("ignored") }
-func (f *fake) WorthlessIgnored(path string) bool  { return f.worthless[path] }
+func (f *fake) IgnoredFiles() ([]string, error)      { return f.ignored, f.err("ignored") }
+func (f *fake) WorthlessIgnored(path string) bool    { return f.worthless[path] }
 func (f *fake) HiddenFile() (string, error)          { return f.hidden, f.err("hidden") }
 func (f *fake) HasSubmodules() (bool, error)         { return f.submodules, f.err("submodules") }
 func (f *fake) LastUsed() (time.Time, error)         { return f.used, f.err("used") }

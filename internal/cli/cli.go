@@ -188,7 +188,7 @@ func clean(s *app.Service, lanes []domain.Lane, opt options) error {
 		return nil
 	}
 	var sizes []int64
-	if !opt.yes {
+	if !opt.yes || opt.dryRun {
 		sizes = s.Measure(ready)
 	}
 	show(ready, sizes, nil)

@@ -23,7 +23,6 @@ var skipDirs = map[string]bool{
 	"node_modules": true, "target": true, "vendor": true, "dist": true,
 	"build": true, "Library": true, "go": true,
 	"venv": true, "__pycache__": true, "Pods": true, "DerivedData": true,
-	"out": true, "coverage": true,
 }
 
 // All returns every repository, sorted by path, and any orphaned worktrees.
@@ -41,15 +40,17 @@ func (r Repos) Named(name string) []domain.Repo {
 	return r.loadAll(s.found, func(main string) bool { return repoName(main) == name })
 }
 
-// Under returns the repository that dir belongs to, or any repositories below
-// dir, without scanning unrelated scan folders.
+// Under returns the repository that dir belongs to, plus any configured scan
+// repositories below dir, without scanning unrelated scan folders.
 func (r Repos) Under(dir string) ([]domain.Repo, []string) {
 	if real, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = real
 	}
+	dir = filepath.Clean(dir)
+
 	current, err := r.At(dir)
 	if err == nil {
-		if !r.isScanRoot(dir) {
+		if !r.scanWithin(current.Main) {
 			s := newSearch()
 			s.visitNestedOrphans(current.Main)
 			if dir != current.Main {
@@ -57,9 +58,12 @@ func (r Repos) Under(dir string) ([]domain.Repo, []string) {
 			}
 			return []domain.Repo{current}, sorted(s.orphans)
 		}
-		// A scan root can be a repo itself and also contain nested repos.
+		// A scan folder is at or inside current.Main, so nested repos may live below dir.
 		s := newSearch()
-		s.walkRoots([]string{dir})
+		s.visitNestedOrphans(current.Main)
+		if roots := r.overlapRoots(dir); len(roots) > 0 {
+			s.walkRoots(roots)
+		}
 		repos := r.loadAll(s.found, func(main string) bool {
 			return main == current.Main || domain.Within(main, dir)
 		})
@@ -83,9 +87,13 @@ func (r Repos) Under(dir string) ([]domain.Repo, []string) {
 		return repos, sorted(orphans)
 	}
 
-	// dir is not inside a repo; only walk dir itself.
+	// dir is not inside a repo; walk only the configured scan folders that overlap dir.
+	roots := r.overlapRoots(dir)
+	if len(roots) == 0 {
+		return nil, nil
+	}
 	s := newSearch()
-	s.walkRoots([]string{dir})
+	s.walkRoots(roots)
 	repos := r.loadAll(s.found, func(main string) bool { return domain.Within(main, dir) })
 	var orphans []string
 	for _, o := range s.orphans {
@@ -96,16 +104,41 @@ func (r Repos) Under(dir string) ([]domain.Repo, []string) {
 	return repos, sorted(orphans)
 }
 
-func (r Repos) isScanRoot(dir string) bool {
+func (r Repos) canonicalScan(scan string) string {
+	if real, err := filepath.EvalSymlinks(scan); err == nil {
+		scan = real
+	}
+	return filepath.Clean(scan)
+}
+
+// scanWithin reports whether any configured scan folder is at or inside dir.
+func (r Repos) scanWithin(dir string) bool {
 	for _, scan := range r.Scan {
-		if real, err := filepath.EvalSymlinks(scan); err == nil {
-			scan = real
-		}
-		if filepath.Clean(scan) == filepath.Clean(dir) {
+		if domain.Within(r.canonicalScan(scan), dir) {
 			return true
 		}
 	}
 	return false
+}
+
+// overlapRoots returns the roots to walk for dir: dir itself if it lies within
+// a configured scan folder, plus any configured scan folders below dir.
+func (r Repos) overlapRoots(dir string) []string {
+	var roots []string
+	addedDir := false
+	for _, scan := range r.Scan {
+		s := r.canonicalScan(scan)
+		switch {
+		case domain.Within(dir, s):
+			if !addedDir {
+				roots = append(roots, dir)
+				addedDir = true
+			}
+		case domain.Within(s, dir):
+			roots = append(roots, s)
+		}
+	}
+	return roots
 }
 
 // loadAll resolves discovered repo/worktree folders into deduplicated Repos.

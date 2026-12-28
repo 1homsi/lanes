@@ -537,3 +537,90 @@ func TestCleanMultipleLanesInSameRepo(t *testing.T) {
 		t.Fatal("folders still there")
 	}
 }
+
+func TestUnderFindsNestedReposInScannedRepoSubfolder(t *testing.T) {
+	w := newWorld(t)
+	// The scan folder w.dev is itself a git repo, and holds a nested repo below a subfolder.
+	w.git(w.dev, "init", "-q")
+	child := filepath.Join(w.dev, "group", "child")
+	w.git(w.dev, "init", "-q", child)
+	w.commit(child)
+	wt := child + "-wt"
+	w.git(child, "worktree", "add", "-q", "-b", "wt", wt)
+
+	lanes, _, err := w.s.List(app.Scope{Here: filepath.Join(w.dev, "group")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lanes) != 1 || lanes[0].Worktree.Path != wt {
+		t.Fatalf("got %+v, want 1 lane at %s", lanes, wt)
+	}
+}
+
+func TestUnderRespectsConfiguredScanFolders(t *testing.T) {
+	w := newWorld(t)
+	parent := filepath.Dir(w.dev)
+
+	// Unscanned folder holding a repo must not be picked up when running outside a repo.
+	unscanned := filepath.Join(parent, "unscanned")
+	repoInUnscanned := filepath.Join(unscanned, "secret")
+	w.git(parent, "init", "-q", repoInUnscanned)
+	w.commit(repoInUnscanned)
+	w.git(repoInUnscanned, "worktree", "add", "-q", "-b", "y", repoInUnscanned+"-y")
+
+	if lanes, _, err := w.s.List(app.Scope{Here: unscanned}); err == nil || len(lanes) != 0 {
+		t.Fatalf("unscanned folder: got %+v, %v; want error", lanes, err)
+	}
+
+	// Scan folder with a hidden component (like ~/.agents) must be found from its parent.
+	hiddenScan := filepath.Join(parent, ".agents")
+	hiddenRepo := filepath.Join(hiddenScan, "agent-repo")
+	w.git(parent, "init", "-q", hiddenRepo)
+	w.commit(hiddenRepo)
+	hiddenWT := hiddenRepo + "-wt"
+	w.git(hiddenRepo, "worktree", "add", "-q", "-b", "wt", hiddenWT)
+
+	w.s.Repos = git.Repos{Scan: []string{w.s.Root, w.dev, hiddenScan}}
+	lanes, _, err := w.s.List(app.Scope{Here: parent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundHidden, foundUnscanned := false, false
+	for _, l := range lanes {
+		if l.Worktree.Path == hiddenWT {
+			foundHidden = true
+		}
+		if l.Repo.Name == "secret" {
+			foundUnscanned = true
+		}
+	}
+	if !foundHidden {
+		t.Fatalf("missed repo under hidden scan folder %s; lanes=%+v", hiddenScan, lanes)
+	}
+	if foundUnscanned {
+		t.Fatalf("picked up unscanned repo from parent; lanes=%+v", lanes)
+	}
+}
+
+func TestReposUnderOutAndCoverageAreFound(t *testing.T) {
+	w := newWorld(t)
+	for _, folder := range []string{"out", "coverage"} {
+		repo := filepath.Join(w.dev, folder, "proj-"+folder)
+		w.git(w.dev, "init", "-q", repo)
+		w.commit(repo)
+		w.git(repo, "worktree", "add", "-q", "-b", "wt", repo+"-wt")
+	}
+	lanes, _, err := w.s.List(app.Scope{All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, l := range lanes {
+		found[l.Repo.Name] = true
+	}
+	for _, want := range []string{"proj-out", "proj-coverage"} {
+		if !found[want] {
+			t.Errorf("missed repo %s; found=%v", want, found)
+		}
+	}
+}

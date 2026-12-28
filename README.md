@@ -13,7 +13,8 @@ lanes clean --builds      clear Rust build folders nobody has used for 3 days
 `lanes` and `lanes clean` cover the repo or folder you're in. Name a repo to pick
 another, or add `--all` for every repo.
 
-`lanes --size` adds disk use, `lanes --json` is for scripts, and
+`lanes --size` adds disk use, `lanes --json` is for scripts,
+`lanes new --no-fetch` skips fetching from origin, and
 `lanes clean --dry-run` only shows what would go.
 
 It asks git which worktrees each repo has, so it finds them wherever they were
