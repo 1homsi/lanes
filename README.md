@@ -42,9 +42,10 @@ The rule tells agents to work in a lane, and to run `lanes done` once it's merge
 
 It keeps everything else: uncommitted changes, unpushed commits, open pull
 requests, locked worktrees, ones a program is running in, submodules, and
-anything it couldn't check. Lanes used in the last 2 hours are left alone. Each
-one is checked again right before it's removed, git is never forced, and the
-branch always stays.
+anything it couldn't check. MCP and language servers that a coding agent left
+idle there don't count as a running program. Lanes used in the last 2 hours are
+left alone. Each one is checked again right before it's removed, git is never
+forced, and the branch always stays.
 
 `lanes done <name>` follows the same rules for one lane, but doesn't wait: naming
 it says you're finished with it. It also fetches if the merge isn't visible yet.
