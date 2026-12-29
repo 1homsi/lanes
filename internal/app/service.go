@@ -40,7 +40,8 @@ type Worktrees interface {
 // Machine knows about this computer.
 type Machine interface {
 	// Running lists the folders and files running programs were started in and
-	// from; nil if unknown.
+	// from, leaving out folders that only hold an agent's idle tool servers; nil
+	// if unknown.
 	Running() []string
 	DiskUseKB(path string) int64
 	RemoveIfEmpty(dir string)
