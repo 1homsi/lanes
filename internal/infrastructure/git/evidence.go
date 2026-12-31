@@ -18,7 +18,9 @@ type evidence struct {
 	tree domain.Worktree
 	prs  func() ([]domain.PullRequest, error)
 	info *repoInfo
-	dir  string
+	// newer maps commits to a newer lane that contains them.
+	newer func() (map[string]string, error)
+	dir   string
 }
 
 // gitDir is where git keeps this worktree's own HEAD, index and history.
@@ -255,6 +257,11 @@ func (e *evidence) UnpushedCommits() (int, error) {
 		return 0, nil
 	}
 	return count(e.tree.Path, e.tree.Head, "--not", "--remotes")
+}
+
+func (e *evidence) NewerLane() (string, error) {
+	newer, err := e.newer()
+	return newer[e.tree.Head], err
 }
 
 func (e *evidence) StrandedCommits() (int, error) {

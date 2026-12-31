@@ -122,11 +122,20 @@ func (t Worktrees) Evidence(lanes []domain.Lane) []domain.Evidence {
 	}
 	wait := sync.OnceValue(func() map[github.Branch]github.Answer { return <-answers })
 
+	newer := map[string]func() (map[string]string, error){} // by main worktree
+	for _, l := range lanes {
+		if newer[l.Repo.Main] == nil {
+			newer[l.Repo.Main] = sync.OnceValues(func() (map[string]string, error) {
+				return newerLanes(l.Repo, infos[l.Repo.Main].baseRef)
+			})
+		}
+	}
+
 	all := make([]domain.Evidence, len(lanes))
 	for i, l := range lanes {
 		info := infos[l.Repo.Main]
 		b := github.Branch{Remote: info.remote, Name: l.Worktree.Branch, Commit: l.Worktree.Head}
-		all[i] = &evidence{repo: l.Repo, tree: l.Worktree, info: info, prs: func() ([]domain.PullRequest, error) {
+		all[i] = &evidence{repo: l.Repo, tree: l.Worktree, info: info, newer: newer[l.Repo.Main], prs: func() ([]domain.PullRequest, error) {
 			a, ok := wait()[b]
 			if !ok {
 				return nil, errors.New("not looked up")
@@ -135,6 +144,47 @@ func (t Worktrees) Evidence(lanes []domain.Lane) []domain.Evidence {
 		}}
 	}
 	return all
+}
+
+// newerLanes maps each commit that isn't in base to a lane that is ahead of it,
+// preferring one no other lane is ahead of. It walks the history once, however
+// many lanes there are. Only lanes with a folder and a branch count.
+func newerLanes(r domain.Repo, base string) (map[string]string, error) {
+	names := map[string]string{} // by HEAD
+	args := []string{"rev-list", "--topo-order", "--parents", "--ignore-missing"}
+	for _, w := range r.Worktrees {
+		if w.Branch != "" && names[w.Head] == "" && strings.Trim(w.Head, "0") != "" && exists(w.Path) {
+			names[w.Head] = w.Branch
+			args = append(args, w.Head)
+		}
+	}
+	if len(names) == 0 {
+		return nil, nil
+	}
+	if base != "" {
+		args = append(args, "--not", base)
+	}
+	out, err := run(r.Main, append(args, "--")...)
+	if err != nil {
+		return nil, err
+	}
+	newer := map[string]string{}
+	for l := range strings.SplitSeq(out, "\n") { // children come before parents
+		commits := strings.Fields(l)
+		if len(commits) == 0 {
+			continue
+		}
+		ahead := newer[commits[0]]
+		if ahead == "" {
+			ahead = names[commits[0]]
+		}
+		for _, parent := range commits[1:] {
+			if newer[parent] == "" {
+				newer[parent] = ahead
+			}
+		}
+	}
+	return newer, nil
 }
 
 // Add reuses the branch if it exists. Otherwise it fetches (unless noFetch is
@@ -153,8 +203,7 @@ func (Worktrees) Add(r domain.Repo, path, branch, from string, noFetch bool) (st
 		if from != "" {
 			return "", fmt.Errorf("branch %s already exists, so --from can't apply", branch)
 		}
-		_, err = system.Run(10*time.Minute, r.Main, "git", "-c", "checkout.workers=0", "worktree", "add", path, branch)
-		return "existing branch " + branch, err
+		return "existing branch " + branch, addWorktree(r.Main, path, branch, "")
 	}
 	stale := ""
 	if from == "" {
@@ -172,8 +221,32 @@ func (Worktrees) Add(r domain.Repo, path, branch, from string, noFetch bool) (st
 			from = "HEAD"
 		}
 	}
-	_, err := system.Run(10*time.Minute, r.Main, "git", "-c", "checkout.workers=0", "worktree", "add", "--no-track", "-b", branch, path, from)
-	return strings.TrimPrefix(from, "refs/remotes/") + stale, err
+	return strings.TrimPrefix(from, "refs/remotes/") + stale, addWorktree(r.Main, path, branch, from)
+}
+
+// addWorktree starts a new branch at from, or checks out the existing one if
+// from is empty.
+func addWorktree(dir, path, branch, from string) error {
+	var err error
+	for try := range 6 {
+		time.Sleep(time.Duration(try) * 100 * time.Millisecond)
+		args := []string{"-c", "checkout.workers=0", "worktree", "add"}
+		if from != "" {
+			args = append(args, "--no-track", "-b", branch, path, from)
+		} else {
+			args = append(args, path, branch)
+		}
+		_, err = system.Run(10*time.Minute, dir, "git", args...)
+		if err == nil || !halfWritten(err) || exists(path) {
+			return err
+		}
+		// Unlike other commands, this one may have got as far as making the
+		// branch.
+		if _, missing := run(dir, "rev-parse", "-q", "--verify", "refs/heads/"+branch); missing == nil {
+			from = ""
+		}
+	}
+	return err
 }
 
 // Refresh fetches the default branch, so a merge that just happened shows.
@@ -195,7 +268,7 @@ func fetchDefault(dir, base string) error {
 	var err error
 	for try := range 5 {
 		time.Sleep(time.Duration(try) * 200 * time.Millisecond)
-		_, err = system.Run(2*time.Minute, dir, "git", args...)
+		_, err = runFor(2*time.Minute, dir, args...)
 		if err == nil || !lostRace(err) {
 			return err
 		}
@@ -221,6 +294,6 @@ func reason(err error) string {
 
 // Remove never forces, so git gets the last word on uncommitted changes.
 func (Worktrees) Remove(r domain.Repo, w domain.Worktree) error {
-	_, err := system.Run(15*time.Minute, r.Main, "git", "worktree", "remove", w.Path)
+	_, err := runFor(15*time.Minute, r.Main, "worktree", "remove", w.Path)
 	return err
 }

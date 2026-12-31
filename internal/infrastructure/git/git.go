@@ -13,7 +13,28 @@ import (
 )
 
 func run(dir string, args ...string) (string, error) {
-	return system.Run(time.Minute, dir, "git", args...)
+	return runFor(time.Minute, dir, args...)
+}
+
+// runFor runs git. Many commands read the records of all worktrees first, and
+// fail if one is only half written because another chat is making it right now.
+// They haven't done anything by then, so they're tried again.
+func runFor(limit time.Duration, dir string, args ...string) (string, error) {
+	var out string
+	var err error
+	for try := range 6 {
+		time.Sleep(time.Duration(try) * 100 * time.Millisecond)
+		out, err = system.Run(limit, dir, "git", args...)
+		if err == nil || !halfWritten(err) {
+			break
+		}
+	}
+	return out, err
+}
+
+func halfWritten(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "failed to read") && strings.Contains(msg, "worktrees/")
 }
 
 func line(dir string, args ...string) (string, error) {

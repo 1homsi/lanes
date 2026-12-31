@@ -22,6 +22,7 @@ type fake struct {
 	used               time.Time
 	unpushed, stranded int
 	prs                []PullRequest
+	newer              string
 	fail               string // name of the question that errors
 }
 
@@ -45,6 +46,7 @@ func (f *fake) LastUsed() (time.Time, error)         { return f.used, f.err("use
 func (f *fake) InDefaultBranch() (bool, error)       { return !f.unmerged, f.err("merged") }
 func (f *fake) CommittedHere() (bool, error)         { return !f.noCommits, f.err("history") }
 func (f *fake) UnpushedCommits() (int, error)        { return f.unpushed, f.err("unpushed") }
+func (f *fake) NewerLane() (string, error)           { return f.newer, f.err("newer") }
 func (f *fake) StrandedCommits() (int, error)        { return f.stranded, f.err("stranded") }
 func (f *fake) HeadStranded() (bool, error)          { return f.headStranded, f.err("head") }
 func (f *fake) PullRequests() ([]PullRequest, error) { return f.prs, f.err("prs") }
@@ -101,6 +103,19 @@ func TestJudge(t *testing.T) {
 		{"squash merged", func(x in) { x.ev.unmerged, x.ev.unpushed, x.ev.prs = true, 1, []PullRequest{{1, Merged, "h"}} }, Finished, true},
 		{"merged with more on top", func(x in) { x.ev.unmerged, x.ev.partOf, x.ev.prs = true, true, []PullRequest{{1, Merged, "z"}} }, Finished, true},
 		{"merged, then changed here", func(x in) { x.ev.unmerged, x.ev.unpushed, x.ev.prs = true, 1, []PullRequest{{1, Merged, "z"}} }, Unpushed, false},
+
+		{"in a newer lane", func(x in) { x.ev.unmerged, x.ev.unpushed, x.ev.newer = true, 2, "y" }, Finished, true},
+		{"in a newer lane, detached", func(x in) { detached(x); x.ev.unmerged, x.ev.newer = true, "y" }, Finished, true},
+		{"in a newer lane, detached, commits left behind", func(x in) { detached(x); x.ev.unmerged, x.ev.newer, x.ev.stranded = true, "y", 1 }, Unpushed, false},
+		{"in a newer lane, used lately", func(x in) { x.ev.unmerged, x.ev.newer, x.ev.used = true, "y", now.Add(-time.Hour) }, Finished, false},
+		{"in a newer lane, changed file", func(x in) { x.ev.unmerged, x.ev.newer, x.ev.changed = true, "y", []string{"a"} }, Dirty, false},
+		{"in a newer lane, nothing committed", func(x in) {
+			x.ev.unmerged, x.ev.newer, x.ev.noCommits, x.ev.used = true, "y", true, now.Add(-24*time.Hour)
+		}, Empty, false},
+		{"in a newer lane, open PR", func(x in) { x.ev.unmerged, x.ev.newer, x.ev.prs = true, "y", []PullRequest{{1, Open, "h"}} }, Review, false},
+		{"in a newer lane, closed PR", func(x in) { x.ev.unmerged, x.ev.newer, x.ev.prs = true, "y", []PullRequest{{1, Closed, "h"}} }, Finished, true},
+		{"in a newer lane, GitHub down", func(x in) { x.ev.unmerged, x.ev.newer, x.ev.fail = true, "y", "prs" }, Pushed, false},
+		{"newer lanes unknown", func(x in) { x.ev.unmerged, x.ev.fail = true, "newer" }, Unsure, false},
 	}
 	for _, q := range []string{"folder", "halfdone", "changed", "ignored", "hidden", "submodules", "merged", "history", "used"} {
 		cases = append(cases, struct {

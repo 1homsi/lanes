@@ -496,6 +496,28 @@ func TestCreateSaysWhyFetchingFailed(t *testing.T) {
 	}
 }
 
+func TestCreateWaitsForAHalfWrittenWorktree(t *testing.T) {
+	w := newWorld(t)
+	half := filepath.Join(w.main, ".git", "worktrees", "half")
+	write(t, filepath.Join(half, "commondir"), "")
+	write(t, filepath.Join(half, "HEAD"), "ref: refs/heads/half\n")
+	write(t, filepath.Join(half, "gitdir"), filepath.Join(w.dev, "half", ".git")+"\n")
+	if _, err := system.Run(time.Minute, w.main, "git", "worktree", "add", "-b", "probe", filepath.Join(w.dev, "probe")); err == nil {
+		t.Skip("this git doesn't mind")
+	}
+	go func() {
+		time.Sleep(250 * time.Millisecond)
+		_ = os.WriteFile(filepath.Join(half, "commondir"), []byte("../..\n"), 0o600)
+	}()
+	made, err := w.s.Create("app", "x", "", "/", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := w.git(made.Path, "branch", "--show-current"); got != "x" {
+		t.Errorf("on branch %q", got)
+	}
+}
+
 func TestCreateRetriesALostRace(t *testing.T) {
 	w := newWorld(t)
 	head := w.upstream(0)

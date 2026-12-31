@@ -25,7 +25,7 @@ type Worktree struct {
 type State string
 
 const (
-	Finished State = "finished" // merged, nothing left to lose
+	Finished State = "finished" // merged, or contained in a newer lane
 	Empty    State = "empty"    // nothing was ever committed
 	Gone     State = "gone"     // the folder no longer exists, only git's record
 	Review   State = "review"   // open pull request

@@ -37,6 +37,8 @@ The rule tells agents to work in a lane, and to run `lanes done` once it's merge
 
 - **Merged:** the commits are in the default branch, or a merged GitHub pull
   request contains them (this covers squash merges).
+- **Contained:** another lane has all its commits and more, as when each step of
+  some work got its own lane. The last lane in the chain stays.
 - **Empty:** nothing was ever committed, and it has sat untouched for 3 days.
 - **Gone:** the folder no longer exists and only git's record is left.
 
