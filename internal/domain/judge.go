@@ -39,7 +39,7 @@ type Moment struct {
 // this" to "this is done", and the first one that applies wins.
 func (r Rules) Judge(repo Repo, w Worktree, ev Evidence, at Moment) Lane {
 	c := &hearing{rules: r, ev: ev, at: at, lane: Lane{Repo: repo, Worktree: w}}
-	for _, check := range []func() bool{c.gone, c.inUse, c.unsaved, c.done, c.reviewed} {
+	for _, check := range []func() bool{c.gone, c.inUse, c.unsaved, c.done, c.reviewed, c.contained} {
 		if check() {
 			return c.lane
 		}
@@ -147,6 +147,21 @@ func (c *hearing) done() bool {
 	if !merged {
 		return false
 	}
+	return c.landed("merged")
+}
+
+// contained covers worktrees whose commits all live on in a newer lane, as when
+// each step of some work gets a lane of its own.
+func (c *hearing) contained() bool {
+	newer, err := c.ev.NewerLane()
+	if err != nil {
+		return c.unsure("for newer lanes", err)
+	}
+	return newer != "" && c.landed("all in newer lane "+newer)
+}
+
+// landed handles a worktree whose HEAD is safe somewhere else.
+func (c *hearing) landed(note string) bool {
 	worked, err := c.ev.CommittedHere()
 	if err != nil {
 		return c.unsure("its history", err)
@@ -161,7 +176,7 @@ func (c *hearing) done() bool {
 			return c.verdict(Unpushed, "%s on no branch", Count(n, "commit"))
 		}
 	}
-	return c.clear(Finished, "merged", c.rules.Quiet)
+	return c.clear(Finished, note, c.rules.Quiet)
 }
 
 func (c *hearing) reviewed() bool {
@@ -193,7 +208,7 @@ func (c *hearing) reviewed() bool {
 			}
 		}
 	}
-	return c.unfinished(note)
+	return c.contained() || c.unfinished(note)
 }
 
 func (c *hearing) unfinished(note string) bool {

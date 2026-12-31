@@ -13,7 +13,7 @@ const (
 // rule is what coding agents are told. They read it in every chat, so it's
 // short.
 const rule = "# Worktrees\n" + `
-- Before changing code in a repo, work in a lane, not the main folder. Helpers working at the same time each get their own lane. Small one-off edits can stay in the main folder if nobody else is working there.
+- Before changing code in a repo, work in a lane, not the main folder. Helpers working at the same time each get one lane and keep using it: never make a new lane for each step. Small one-off edits can stay in the main folder if nobody else is working there.
 - To make a git worktree, run ` + "`lanes new <repo> <name>` (or `lanes new <name>` inside the repo). It prints the new folder's path. Don't use `git worktree add`" + ` or put worktrees anywhere else.
 - Clean up behind yourself: once your lane's work is merged, leave its folder, stop anything you started in it, and run ` + "`lanes done <repo> <name>`" + `. It keeps the branch. If you're a helper, leave this to the main chat.
 - If ` + "`lanes done`" + ` refuses, tell the user which lane is left and why. Never delete a worktree folder by hand, use ` + "`git worktree remove`" + ` or force it.

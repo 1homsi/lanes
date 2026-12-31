@@ -30,6 +30,9 @@ type Evidence interface {
 	CommittedHere() (bool, error)
 	// UnpushedCommits counts commits on HEAD that no remote has.
 	UnpushedCommits() (int, error)
+	// NewerLane names another lane that has every commit on HEAD and more, or
+	// "". The last lane in a chain has none.
+	NewerLane() (string, error)
 	// StrandedCommits counts commits this worktree has been on that no branch,
 	// remote or tag has. They are lost along with a detached worktree.
 	StrandedCommits() (int, error)
